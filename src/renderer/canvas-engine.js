@@ -2562,6 +2562,8 @@ let gameModeToastUntil = 0;
 // TwoCode Connected Downward Song Change Extension Popup
 // -------------------------------------------------------------
 let lastSongAnnouncementKey = '';
+let lastSongChangeAt = 0;
+let browserFeedSuppressUntil = 0;
 let songPopupActiveUntil = 0;
 let songPopupProgress = 0.0; // 0.0 (compact) -> 1.0 (fully extended downward)
 let hoveredDuringSongPopup = false;
@@ -2569,8 +2571,58 @@ const SONG_POPUP_DURATION_MS = 6000; // 6 seconds display duration approved by u
 const SONG_POPUP_HEIGHT = 344;
 const SONG_POPUP_WIDTH = 280;
 
+const BROWSER_SOURCE_RE = /\b(chrome|google chrome|msedge|edge|microsoft edge|brave|firefox|opera|vivaldi|arc|zen|waterfox)\b/i;
+const SHORT_FEED_RE = /(tiktok|\|\s*tik(\.{2,3}|…)?$|instagram|reels?\b|youtube\s*shorts|#shorts\b|#fyp\b|#foryou\b|facebook|fb\.watch|twitter|x\.com|reddit|threads\.net|snapchat|pinterest|douyin|xiaohongshu)/i;
+
+function isBrowserMediaState(ms) {
+  const tr = (ms && ms.track) || {};
+  const src = String(ms && (ms.source || ms.app) || tr.source || tr.artist || '');
+  return BROWSER_SOURCE_RE.test(src);
+}
+
+function shouldSuppressSongAnnouncement(ms) {
+  if (!ms || !ms.track) return true;
+  const now = performance.now();
+  const title = String(ms.track.title || '').trim();
+  const artist = String(ms.track.artist || '').trim();
+  const source = String(ms.source || ms.app || ms.track.source || '').trim();
+  const combined = `${title} ${artist} ${source}`;
+
+  // 1. Always suppress short-form social feeds (TikTok, Instagram, Reels, Shorts, etc.)
+  if (SHORT_FEED_RE.test(combined)) {
+    browserFeedSuppressUntil = now + 20000;
+    return true;
+  }
+
+  const fromBrowser = isBrowserMediaState(ms);
+  const durMs = Number(ms.duration_ms || ms.track.duration_ms || 0);
+
+  if (fromBrowser) {
+    // 2. Rapid scrolling in a browser (track changes within 8s) activates feed suppression
+    if (lastSongChangeAt > 0 && (now - lastSongChangeAt) < 8000) {
+      browserFeedSuppressUntil = now + 20000;
+      return true;
+    }
+    if (now < browserFeedSuppressUntil) {
+      browserFeedSuppressUntil = now + 15000;
+      return true;
+    }
+    // 3. Short browser clips (< 75s) are almost always Reels/TikToks/Shorts, not full songs
+    if (durMs > 0 && durMs < 75000) {
+      return true;
+    }
+    // 4. Browser media where artist is just the browser name (e.g. Chrome / Edge) with generic page title
+    if (!artist || BROWSER_SOURCE_RE.test(artist)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function triggerSongAnnouncement() {
   if (!songAnnouncementEnabled || isTucked) return;
+  if (shouldSuppressSongAnnouncement(mediaState)) return;
   songPopupActiveUntil = performance.now() + SONG_POPUP_DURATION_MS;
   hoveredDuringSongPopup = false;
 }
@@ -2949,12 +3001,21 @@ canvas.addEventListener('mousemove', (e) => {
     curY + curH + 14
   );
 
+  if (isPopupShowing && !isExpandedState) {
+    if (isOverIsland) {
+      dismissSongAnnouncement();
+      isHovered = false;
+      hoveredButtonId = null;
+      setIgnoreMouseEventsCached(true, { forward: true });
+      canvas.style.cursor = 'default';
+      requestFrame();
+      return;
+    }
+  }
+
   if (isExpandedState || isPopupShowing) {
     isPeekHidden = false;
     if (isOverIsland) {
-      if (isPopupShowing) {
-        hoveredDuringSongPopup = true;
-      }
       if (leaveTimer) {
         clearTimeout(leaveTimer);
         leaveTimer = null;
@@ -2963,10 +3024,6 @@ canvas.addEventListener('mousemove', (e) => {
       setIgnoreMouseEventsCached(false);
       if (liquidGlassEnabled) requestFrame();
     } else {
-      if (hoveredDuringSongPopup) {
-        dismissSongAnnouncement();
-        requestFrame();
-      }
       if (isHovered && !leaveTimer && !isInlineModalOpen && !isNotesEditorFocused() && !voiceSessionTarget) {
         leaveTimer = setTimeout(() => {
           if (isInlineModalOpen || isNotesEditorFocused() || voiceSessionTarget) return;
@@ -3903,6 +3960,7 @@ ipcRenderer.on('media-state', (event, state) => {
     const curKey = `${mediaState.track.title}|${mediaState.track.artist || ''}`;
     if (lastSongAnnouncementKey !== '' && curKey !== lastSongAnnouncementKey) {
       triggerSongAnnouncement();
+      lastSongChangeAt = performance.now();
     }
     lastSongAnnouncementKey = curKey;
   }
