@@ -1565,12 +1565,13 @@
       const out = [];
       if (Array.isArray(order)) {
         order.forEach(id => {
-          if (valid.includes(id) && !out.includes(id)) out.push(id);
+          if (valid.includes(id) && id !== 'settings' && !out.includes(id)) out.push(id);
         });
       }
       valid.forEach(id => {
-        if (!out.includes(id)) out.push(id);
+        if (id !== 'settings' && !out.includes(id)) out.push(id);
       });
+      out.push('settings');
       return out;
     }
 

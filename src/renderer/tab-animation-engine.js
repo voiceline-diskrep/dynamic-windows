@@ -105,8 +105,8 @@ function getTargetExpandedHeight(view, options = {}) {
     MEDIA_H: 220,
     DROPZONE_H: 260,
     CLIPBOARD_H: 280,
-    RESOURCES_H: 256,
-    SCREENTIME_H: 236,
+    RESOURCES_H: 308,
+    SCREENTIME_H: 278,
     PROMPT_H: 220
   };
 

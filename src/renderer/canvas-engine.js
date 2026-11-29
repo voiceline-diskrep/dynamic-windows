@@ -672,7 +672,9 @@ let btPopupUntil = 0;
 let fpsLimit = 0; // 0 = Uncapped, or 30 / 60 / 90 / 144
 let lastFpsFrameAt = 0;
 let displayModeBtnAnim = 0.0; // 0.0 = island, 1.0 = notch
+let displayModeMorph = 0.0;   // 0.0 = island, 1.0 = notch (animates actual capsule geometry)
 let displayModeClickPulse = 0.0; // 1.0 -> 0.0 spring bounce on click
+const resHistory = { cpu: [], ram: [], gpu: [], net: [] };
 window.__dwOnboardingActive = false;
 window.dwSetOnboardingActive = function (active) {
   window.__dwOnboardingActive = Boolean(active);
@@ -3970,6 +3972,14 @@ ipcRenderer.on('resources-config-changed', (event, data) => {
 ipcRenderer.on('system-resources-updated', (event, data) => {
   if (data && typeof data === 'object') {
     systemResources = data;
+    const pushHist = (arr, v) => {
+      arr.push(Number(v) || 0);
+      if (arr.length > 16) arr.shift();
+    };
+    pushHist(resHistory.cpu, data.cpu);
+    pushHist(resHistory.ram, data.ramPct);
+    pushHist(resHistory.gpu, data.gpu);
+    pushHist(resHistory.net, Math.min(100, ((data.netDownKbps || 0) / 10240) * 100));
     if (alwaysShowResources || currentView === 'resources') requestFrame();
   }
 });
@@ -4204,6 +4214,7 @@ function computeDynamicActive(s) {
   if ((s.animProgress || 0) > 0.05 && Math.abs((s.targetExpW || 0) - (s.currentExpandedW || 0)) > 0.5) return true;
   if (Math.abs((s.targetSongPopupProgress || 0) - (s.songPopupProgress || 0)) > 0.002) return true;
   if (Math.abs((s.wantTint || 0) - (s.tintK || 0)) > 0.004) return true;
+  if (s.isModeMorphing) return true;
 
   if ((s.animProgress || 0) > 0.15 && (s.isTabTransitioning || s.isNavPillAnimating)) return true;
   if (s.gameModeToastFading) return true;
@@ -4287,6 +4298,7 @@ function getDynamicStateSnapshot(nowMs) {
     dateSec: d.getSeconds(),
     dateMs: d.getMilliseconds(),
     hiddenByGameMode: isHiddenByGameMode(),
+    isModeMorphing: !reducedMotionEnabled && (Math.abs((displayMode === 'notch' ? 1.0 : 0.0) - displayModeMorph) > 0.003 || displayModeClickPulse > 0.005),
     targetProgress,
     animProgress,
     targetHide: isShouldBeHidden() ? 1.0 : 0.0,
@@ -4446,6 +4458,19 @@ function animate(now) {
     animProgress = targetProgress;
   } else {
     animProgress += Math.sign(targetProgress - animProgress) * progressStep;
+  }
+
+  // Smooth Island <-> Notch morph transition (both resting & expanded)
+  const targetModeMorph = displayMode === 'notch' ? 1.0 : 0.0;
+  if (reducedMotion) {
+    displayModeMorph = targetModeMorph;
+  } else {
+    const modeK = 1 - Math.exp(-12.0 * animSpeedMultiplier * dt);
+    if (Math.abs(targetModeMorph - displayModeMorph) <= 0.003) {
+      displayModeMorph = targetModeMorph;
+    } else {
+      displayModeMorph += (targetModeMorph - displayModeMorph) * modeK;
+    }
   }
 
   // Peek-hide / reveal animation (~220ms hide into lump, ~260ms reveal at 1.0x)
@@ -5352,12 +5377,13 @@ function render() {
   }
 
   const p = Math.max(0, Math.min(1, animProgress));
+  const modeT = reducedMotionEnabled ? (displayMode === 'notch' ? 1.0 : 0.0) : Math.max(0, Math.min(1, displayModeMorph));
   const normalW = getTargetWidth(p);
   const normalH = getTargetHeight(p);
-  const isNotch = displayMode === 'notch';
-  const normalY = isNotch ? 0 : 8; // Flush with top for notch, floating for island
+  const isNotch = modeT > 0.96;
+  const normalY = 8 * (1 - modeT); // Smoothly glides between 8px (Island) and 0px (Notch)
   const normalRadius = UI.COMPACT_RADIUS + (UI.EXPANDED_RADIUS - UI.COMPACT_RADIUS) * Math.max(p, songPopupProgress);
-  const normalTopFillet = Math.round(10 + 4 * p);
+  const normalTopFillet = Math.round((10 + 4 * p) * modeT);
 
   const hideT = computeCapsuleHideTransform({
     hideProgress,
@@ -5376,14 +5402,15 @@ function render() {
   const y = hideT.y;
   const radius = hideT.bottomRadius;
   const topFillet = hideT.topFillet;
-  const useBezelLump = isNotch || y <= 0.15;
+  const useBezelLump = isNotch && y <= 0.15;
+  const morphTopRadius = useBezelLump ? 0 : Math.round(hideT.topRadius * (1 - modeT));
 
   const traceCapsulePath = () => {
     if (useBezelLump) {
       buildCapsulePath(ctx, x, y, w, h, radius, true, topFillet);
     } else {
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, [hideT.topRadius, hideT.topRadius, hideT.bottomRadius, hideT.bottomRadius]);
+      ctx.roundRect(x, y, w, h, [morphTopRadius, morphTopRadius, hideT.bottomRadius, hideT.bottomRadius]);
     }
   };
 
@@ -5392,7 +5419,7 @@ function render() {
       drawCapsuleRim(ctx, x, y, w, h, radius, true, topFillet);
     } else {
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, [hideT.topRadius, hideT.topRadius, hideT.bottomRadius, hideT.bottomRadius]);
+      ctx.roundRect(x, y, w, h, [morphTopRadius, morphTopRadius, hideT.bottomRadius, hideT.bottomRadius]);
     }
   };
 
@@ -7339,16 +7366,14 @@ function getConfiguredNavItems() {
   const hiddenSet = new Set((tabBarHidden || []).filter(id => id !== 'home' && id !== 'settings'));
   const items = [];
   tabBarOrder.forEach(key => {
-    if (catalog[key] && !hiddenSet.has(key)) {
+    if (key !== 'settings' && catalog[key] && !hiddenSet.has(key)) {
       items.push(catalog[key]);
     }
   });
   if (hasActiveCall() || currentView === 'call') {
-    const settingsIdx = items.findIndex(i => i.id === 'nav_settings');
-    const callItem = { id: 'nav_call', label: 'Call' };
-    if (settingsIdx >= 0) items.splice(settingsIdx, 0, callItem);
-    else items.push(callItem);
+    items.push({ id: 'nav_call', label: 'Call' });
   }
+  items.push(catalog.settings);
   return items;
 }
 
@@ -9931,8 +9956,11 @@ function renderAgentView(x, y, w, h) {
       : (String(provName).toLowerCase().includes('codex') ? '#74aa9c' : '#38bdf8');
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    const cleanProj = (proj.project ? String(proj.project).replace(/[\r\n\t\\]+/g, ' ').trim() : 'Island') || 'Island';
-    const projTitle = (cleanProj !== 'Antigravity' && cleanProj !== 'Island') ? `${provName}: ${cleanProj}` : `${provName} Monitor`;
+    const cleanProj = (proj.project ? String(proj.project).replace(/[\r\n\t\\]+/g, ' ').trim() : '') || '';
+    const isIdle = !proj.status || proj.status === 'idle';
+    const projTitle = (!isIdle && cleanProj && cleanProj !== 'Antigravity' && cleanProj !== 'Island')
+      ? `AI Monitor: ${cleanProj}`
+      : 'AI Monitor';
     ctx.fillText(truncateToWidth(projTitle, contentW - 140, ctx.font), titleStartX, topY);
 
     // Jump to IDE window button
@@ -10013,34 +10041,42 @@ function renderAgentView(x, y, w, h) {
     ctx.fill();
     ctx.stroke();
 
-    // Active Phase & Tool Details
-    ctx.font = '600 11.5px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = '#f4f4f5';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(`Phase: ${proj.phase || 'Ready'}`, contentX + 12, infoY + 10);
-
-    ctx.font = '400 11px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = '#94a3b8';
-    if (proj.command) {
-      const cmdStr = `Command: ${proj.command}`;
-      ctx.fillText(cmdStr.length > 56 ? cmdStr.slice(0, 56) + '...' : cmdStr, contentX + 12, infoY + 30);
-    } else if (proj.tool) {
-      ctx.fillText(`Active Tool: ${proj.tool}`, contentX + 12, infoY + 30);
+    // Active Phase & Tool Details (hidden when idle)
+    if (isIdle) {
+      ctx.font = '500 11px "Segoe UI Variable Text", Inter, sans-serif';
+      ctx.fillStyle = '#71717a';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('No active task running', contentX + 12, infoY + infoH / 2);
     } else {
-      ctx.fillText(`Status: ${proj.status.toUpperCase()} • All progress synced with IDE`, contentX + 12, infoY + 30);
+      ctx.font = '600 11.5px "Segoe UI Variable Text", Inter, sans-serif';
+      ctx.fillStyle = '#f4f4f5';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(proj.phase || 'Working...', contentX + 12, infoY + 10);
+
+      ctx.font = '400 11px "Segoe UI Variable Text", Inter, sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      if (proj.command) {
+        const cmdStr = `Command: ${proj.command}`;
+        ctx.fillText(cmdStr.length > 56 ? cmdStr.slice(0, 56) + '...' : cmdStr, contentX + 12, infoY + 30);
+      } else if (proj.tool) {
+        ctx.fillText(`Active Tool: ${proj.tool}`, contentX + 12, infoY + 30);
+      } else {
+        ctx.fillText(`Status: ${String(proj.status || 'active').toUpperCase()}`, contentX + 12, infoY + 30);
+      }
     }
     return;
   }
 
   // -----------------------------------------------------------
-  // MULTI-PROJECT VIEW (2 or more concurrent Antigravity projects -> Rounded Squares)
+  // MULTI-PROJECT VIEW (2 or more concurrent AI sessions -> Rounded Squares)
   // -----------------------------------------------------------
   ctx.font = '600 13px "Segoe UI Variable Display", Inter, sans-serif';
   ctx.fillStyle = '#38bdf8';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(`✦ Active Antigravity Projects (${projs.length})`, contentX, topY);
+  ctx.fillText(`✦ Active AI Sessions (${projs.length})`, contentX, topY);
 
   const cardSize = 134;
   const cardGap = 10;
@@ -11101,114 +11137,242 @@ function formatNetSpeed(kbps) {
   return `${Math.round(v)} KB/s`;
 }
 
+function drawResBadgeIcon(kind, cx, cy, col) {
+  ctx.save();
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 1.25;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (kind === 'cpu') {
+    ctx.beginPath(); ctx.roundRect(cx - 3.5, cy - 3.5, 7, 7, 1.5); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 1.5, cy - 5.2); ctx.lineTo(cx - 1.5, cy - 3.5);
+    ctx.moveTo(cx + 1.5, cy - 5.2); ctx.lineTo(cx + 1.5, cy - 3.5);
+    ctx.moveTo(cx - 1.5, cy + 3.5); ctx.lineTo(cx - 1.5, cy + 5.2);
+    ctx.moveTo(cx + 1.5, cy + 3.5); ctx.lineTo(cx + 1.5, cy + 5.2);
+    ctx.stroke();
+  } else if (kind === 'ram') {
+    ctx.beginPath(); ctx.roundRect(cx - 4.5, cy - 3, 9, 6, 1.2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 2, cy - 1); ctx.lineTo(cx - 2, cy + 1);
+    ctx.moveTo(cx, cy - 1); ctx.lineTo(cx, cy + 1);
+    ctx.moveTo(cx + 2, cy - 1); ctx.lineTo(cx + 2, cy + 1);
+    ctx.stroke();
+  } else if (kind === 'gpu') {
+    ctx.beginPath(); ctx.roundRect(cx - 4.5, cy - 3.2, 9, 6.4, 1.4); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx - 1.5, cy, 1.3, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 1.8, cy, 1.3, 0, Math.PI * 2); ctx.stroke();
+  } else if (kind === 'wifi') {
+    ctx.beginPath(); ctx.arc(cx, cy + 2.5, 1.1, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy + 2.5, 3.6, -Math.PI * 0.8, -Math.PI * 0.2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy + 2.5, 6.0, -Math.PI * 0.8, -Math.PI * 0.2); ctx.stroke();
+  } else if (kind === 'trash') {
+    ctx.beginPath(); ctx.moveTo(cx - 4, cy - 3); ctx.lineTo(cx + 4, cy - 3); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(cx - 3, cy - 3, 6, 7.5, 1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - 1.5, cy - 4.8); ctx.lineTo(cx + 1.5, cy - 4.8); ctx.stroke();
+  } else if (kind === 'folder') {
+    ctx.beginPath();
+    ctx.moveTo(cx - 4.5, cy - 3.2); ctx.lineTo(cx - 1, cy - 3.2); ctx.lineTo(cx + 0.5, cy - 1.8);
+    ctx.lineTo(cx + 4.5, cy - 1.8); ctx.lineTo(cx + 4.5, cy + 3.5); ctx.lineTo(cx - 4.5, cy + 3.5);
+    ctx.closePath(); ctx.stroke();
+  } else if (kind === 'filex') {
+    ctx.beginPath(); ctx.roundRect(cx - 3.5, cy - 4.5, 7, 9, 1.2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 1.5, cy - 1); ctx.lineTo(cx + 1.5, cy + 2);
+    ctx.moveTo(cx + 1.5, cy - 1); ctx.lineTo(cx - 1.5, cy + 2);
+    ctx.stroke();
+  } else if (kind === 'bolt') {
+    ctx.beginPath();
+    ctx.moveTo(cx + 0.8, cy - 4.8); ctx.lineTo(cx - 3, cy + 0.4); ctx.lineTo(cx + 0.2, cy + 0.4);
+    ctx.lineTo(cx - 0.8, cy + 4.8); ctx.lineTo(cx + 3, cy - 0.4); ctx.lineTo(cx - 0.2, cy - 0.4);
+    ctx.closePath(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSparkline(arr, sx, sy, sw, sh, col) {
+  const pts = (Array.isArray(arr) && arr.length >= 2) ? arr : [12, 18, 15, 20, 16, 19];
+  const minV = 0;
+  const maxV = Math.max(15, ...pts);
+  ctx.save();
+  ctx.beginPath();
+  pts.forEach((v, i) => {
+    const px = sx + (i / (pts.length - 1)) * sw;
+    const py = sy + sh - ((v - minV) / maxV) * sh;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 1.4;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
 function renderResourcesView(x, y, w, h) {
   const topY = y + 38;
   const contentX = x + 18;
   const contentW = w - 36;
 
-  ctx.font = '700 14px "Segoe UI Variable Display", Inter, sans-serif';
+  // Header: Gauge icon badge + System Resources + ● Live pill + [Switch Always Show]
+  ctx.beginPath();
+  ctx.roundRect(contentX, topY, 22, 22, 6);
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.fill();
+  ctx.stroke();
+  drawResBadgeIcon('cpu', contentX + 11, topY + 11, '#38bdf8');
+
+  ctx.font = '700 13.5px "Segoe UI Variable Display", Inter, sans-serif';
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('System Resources', contentX, topY + 10);
+  ctx.fillText('System Resources', contentX + 29, topY + 11);
+  const titleW = ctx.measureText('System Resources').width;
 
-  const asW = 96;
-  const asH = 22;
+  const liveX = contentX + 36 + titleW;
+  const liveW = 44;
+  const liveH = 18;
+  ctx.beginPath();
+  ctx.roundRect(liveX, topY + 2, liveW, liveH, 9);
+  ctx.fillStyle = 'rgba(34, 197, 94, 0.14)';
+  ctx.strokeStyle = 'rgba(34, 197, 94, 0.35)';
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(liveX + 9, topY + 11, 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#22c55e';
+  ctx.fill();
+  ctx.font = '600 9px "Segoe UI Variable Text", Inter, sans-serif';
+  ctx.fillStyle = '#86efac';
+  ctx.fillText('Live', liveX + 15, topY + 11.5);
+
+  // Always Show iOS Switch Pill on right
+  const asW = 108;
+  const asH = 24;
   const asX = contentX + contentW - asW;
   const asY = topY - 1;
   const isAsHov = hoveredButtonId === 'res_toggle_always_show';
   ctx.beginPath();
-  ctx.roundRect(asX, asY, asW, asH, 11);
-  ctx.fillStyle = alwaysShowResources ? 'rgba(56, 189, 248, 0.24)' : (isAsHov ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)');
-  ctx.strokeStyle = alwaysShowResources ? 'rgba(56, 189, 248, 0.55)' : 'rgba(255,255,255,0.12)';
-  ctx.lineWidth = 1;
+  ctx.roundRect(asX, asY, asW, asH, 12);
+  ctx.fillStyle = isAsHov ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.05)';
+  ctx.strokeStyle = alwaysShowResources ? 'rgba(56, 189, 248, 0.45)' : 'rgba(255,255,255,0.12)';
   ctx.fill();
   ctx.stroke();
+
+  // Mini iOS toggle track inside pill
+  const swX = asX + 6;
+  const swY = asY + 5;
+  ctx.beginPath();
+  ctx.roundRect(swX, swY, 24, 14, 7);
+  ctx.fillStyle = alwaysShowResources ? '#0ea5e9' : 'rgba(255,255,255,0.18)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(alwaysShowResources ? (swX + 17) : (swX + 7), swY + 7, 5, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+
   ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
-  ctx.fillStyle = alwaysShowResources ? '#e0f2fe' : '#cbd5e1';
-  ctx.textAlign = 'center';
-  ctx.fillText(alwaysShowResources ? '● Always Show' : 'Always Show', asX + asW / 2, asY + asH / 2 + 0.5);
+  ctx.fillStyle = '#e4e4e7';
+  ctx.textAlign = 'left';
+  ctx.fillText('Always Show', swX + 29, asY + asH / 2 + 0.5);
   interactiveButtons.push({ id: 'res_toggle_always_show', x: asX, y: asY, w: asW, h: asH });
 
-  const cardY = topY + 28;
-  const cardH = 68;
+  // Top Row: 4 Rich Metric Cards with Icon Badge + Sparkline + Big Value + Progress Bar
+  const cardY = topY + 30;
+  const cardH = 74;
   const cardGap = 8;
   const cardW = Math.floor((contentW - cardGap * 3) / 4);
   const res = systemResources || {};
   const metrics = [
-    { label: 'CPU', val: `${Math.round(res.cpu || 0)}%`, sub: 'Processor', pct: (res.cpu || 0) / 100, col: '#38bdf8' },
-    { label: 'RAM', val: `${Math.round(res.ramPct || 0)}%`, sub: `${res.ramUsedGb || 0}/${res.ramTotalGb || 0} GB`, pct: (res.ramPct || 0) / 100, col: '#a78bfa' },
-    { label: 'GPU', val: `${Math.round(res.gpu || 0)}%`, sub: '3D Engine', pct: (res.gpu || 0) / 100, col: '#34d399' },
-    { label: 'Wi-Fi', val: formatNetSpeed(res.netDownKbps), sub: `↑ ${formatNetSpeed(res.netUpKbps)}`, pct: Math.min(1, (res.netDownKbps || 0) / 10240), col: '#fbbf24' }
+    { icon: 'cpu', label: 'CPU', val: `${Math.round(res.cpu || 0)}%`, sub: 'Processor', pct: (res.cpu || 0) / 100, col: '#38bdf8', hist: resHistory.cpu },
+    { icon: 'ram', label: 'RAM', val: `${Math.round(res.ramPct || 0)}%`, sub: `${res.ramUsedGb || 0}/${res.ramTotalGb || 0} GB`, pct: (res.ramPct || 0) / 100, col: '#a78bfa', hist: resHistory.ram },
+    { icon: 'gpu', label: 'GPU', val: `${Math.round(res.gpu || 0)}%`, sub: '3D Engine', pct: (res.gpu || 0) / 100, col: '#34d399', hist: resHistory.gpu },
+    { icon: 'wifi', label: 'Wi-Fi', val: formatNetSpeed(res.netDownKbps), sub: `↑ ${formatNetSpeed(res.netUpKbps)}`, pct: Math.min(1, (res.netDownKbps || 0) / 10240), col: '#fbbf24', hist: resHistory.net }
   ];
 
   metrics.forEach((m, idx) => {
     const cx = contentX + idx * (cardW + cardGap);
     ctx.beginPath();
     ctx.roundRect(cx, cardY, cardW, cardH, 10);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.lineWidth = 1;
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = '#94a3b8';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(m.label, cx + 10, cardY + 8);
+    // Top row: colored icon badge + label + sparkline
+    ctx.beginPath();
+    ctx.roundRect(cx + 9, cardY + 8, 18, 18, 5);
+    ctx.fillStyle = colorWithAlpha(m.col, 0.14);
+    ctx.strokeStyle = colorWithAlpha(m.col, 0.32);
+    ctx.fill();
+    ctx.stroke();
+    drawResBadgeIcon(m.icon, cx + 18, cardY + 17, m.col);
 
-    ctx.font = '700 15px "Segoe UI Variable Display", Inter, sans-serif';
+    ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(m.label, cx + 31, cardY + 17);
+
+    drawSparkline(m.hist, cx + cardW - 36, cardY + 11, 27, 11, m.col);
+
+    ctx.font = '700 15.5px "Segoe UI Variable Display", Inter, sans-serif';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(truncateToWidth(m.val, cardW - 18, ctx.font), cx + 10, cardY + 22);
+    ctx.textBaseline = 'top';
+    ctx.fillText(truncateToWidth(m.val, cardW - 18, ctx.font), cx + 9, cardY + 30);
 
     ctx.font = '400 9px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#71717a';
-    ctx.fillText(truncateToWidth(m.sub, cardW - 18, ctx.font), cx + 10, cardY + 42);
+    ctx.fillText(truncateToWidth(m.sub, cardW - 18, ctx.font), cx + 9, cardY + 49);
 
-    const barW = cardW - 20;
+    const barW = cardW - 18;
     ctx.beginPath();
-    ctx.roundRect(cx + 10, cardY + cardH - 8, barW, 3, 1.5);
+    ctx.roundRect(cx + 9, cardY + cardH - 8, barW, 3, 1.5);
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fill();
-    const fillW = Math.max(3, Math.round(barW * Math.max(0, Math.min(1, m.pct))));
+    const fillW = Math.max(4, Math.round(barW * Math.max(0, Math.min(1, m.pct))));
     ctx.beginPath();
-    ctx.roundRect(cx + 10, cardY + cardH - 8, fillW, 3, 1.5);
+    ctx.roundRect(cx + 9, cardY + cardH - 8, fillW, 3, 1.5);
     ctx.fillStyle = m.col;
     ctx.fill();
   });
 
-  const clY = cardY + cardH + 12;
+  // Second Row: Cleanup Cards or Allow Cleanup Gate
+  const clY = cardY + cardH + 10;
   if (!allowSystemCleanup) {
     ctx.beginPath();
-    ctx.roundRect(contentX, clY, contentW, 56, 10);
+    ctx.roundRect(contentX, clY, contentW, 68, 10);
     ctx.fillStyle = 'rgba(255,255,255,0.03)';
     ctx.strokeStyle = 'rgba(255,255,255,0.07)';
     ctx.lineWidth = 1;
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = '600 11px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = '#d4d4d8';
+    ctx.font = '600 11.5px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#e4e4e7';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('System Cleanup & RAM Optimizer', contentX + 12, clY + 20);
-    ctx.font = '400 9.5px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillText('System Cleanup & RAM Optimizer', contentX + 14, clY + 24);
+    ctx.font = '400 10px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#71717a';
-    ctx.fillText('Allow clearing Recycle Bin, Temp, %TEMP%, and RAM', contentX + 12, clY + 38);
+    ctx.fillText('Allow clearing Recycle Bin, Windows Temp, %TEMP%, and RAM', contentX + 14, clY + 44);
 
-    const enW = 94;
-    const enH = 26;
-    const enX = contentX + contentW - enW - 10;
-    const enY = clY + 15;
+    const enW = 104;
+    const enH = 28;
+    const enX = contentX + contentW - enW - 12;
+    const enY = clY + 20;
     const isEnHov = hoveredButtonId === 'res_allow_cleanup';
     ctx.beginPath();
-    ctx.roundRect(enX, enY, enW, enH, 7);
-    ctx.fillStyle = isEnHov ? '#3b82f6' : 'rgba(37, 99, 235, 0.25)';
+    ctx.roundRect(enX, enY, enW, enH, 8);
+    ctx.fillStyle = isEnHov ? '#2563eb' : 'rgba(37, 99, 235, 0.28)';
     ctx.strokeStyle = '#3b82f6';
     ctx.fill();
     ctx.stroke();
-    ctx.font = '600 10px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.font = '600 10.5px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.fillText('Allow Cleanup', enX + enW / 2, enY + enH / 2 + 0.5);
@@ -11218,7 +11382,7 @@ function renderResourcesView(x, y, w, h) {
 
   if (cleanupConfirmAction) {
     ctx.beginPath();
-    ctx.roundRect(contentX, clY, contentW, 66, 10);
+    ctx.roundRect(contentX, clY, contentW, 74, 10);
     ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
     ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
     ctx.lineWidth = 1;
@@ -11231,18 +11395,18 @@ function renderResourcesView(x, y, w, h) {
     ctx.textBaseline = 'top';
     const warnMsg = cleanupConfirmAction === 'trash'
       ? 'Empty Recycle Bin permanently? This action is irreversible.'
-      : 'Optimize: Empty Trash (irreversible), Temp, %TEMP% & RAM?';
-    ctx.fillText(truncateToWidth(warnMsg, contentW - 20, ctx.font), contentX + 12, clY + 10);
+      : 'Optimize: Empty Trash (irreversible), Win Temp, %TEMP% & RAM?';
+    ctx.fillText(truncateToWidth(warnMsg, contentW - 24, ctx.font), contentX + 14, clY + 12);
 
-    const bY = clY + 34;
-    const bH = 24;
-    const cancelW = 74;
-    const confirmW = 112;
-    const cancelX = contentX + contentW - cancelW - confirmW - 18;
-    const confirmX = contentX + contentW - confirmW - 10;
+    const bY = clY + 38;
+    const bH = 26;
+    const cancelW = 78;
+    const confirmW = 122;
+    const cancelX = contentX + contentW - cancelW - confirmW - 20;
+    const confirmX = contentX + contentW - confirmW - 12;
 
     ctx.beginPath();
-    ctx.roundRect(cancelX, bY, cancelW, bH, 6);
+    ctx.roundRect(cancelX, bY, cancelW, bH, 7);
     ctx.fillStyle = hoveredButtonId === 'res_confirm_cancel' ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.08)';
     ctx.fill();
     ctx.font = '600 10px "Segoe UI Variable Text", Inter, sans-serif';
@@ -11253,7 +11417,7 @@ function renderResourcesView(x, y, w, h) {
     interactiveButtons.push({ id: 'res_confirm_cancel', x: cancelX, y: bY, w: cancelW, h: bH });
 
     ctx.beginPath();
-    ctx.roundRect(confirmX, bY, confirmW, bH, 6);
+    ctx.roundRect(confirmX, bY, confirmW, bH, 7);
     ctx.fillStyle = hoveredButtonId === 'res_confirm_yes' ? '#ef4444' : '#dc2626';
     ctx.fill();
     ctx.fillStyle = '#ffffff';
@@ -11262,61 +11426,104 @@ function renderResourcesView(x, y, w, h) {
     return;
   }
 
-  const btns = [
-    { id: 'res_clean_trash', label: 'Clear Trash', danger: true },
-    { id: 'res_clean_win_temp', label: 'Win Temp', danger: false },
-    { id: 'res_clean_user_temp', label: '%TEMP%', danger: false },
-    { id: 'res_clean_ram', label: 'Clear RAM', danger: false }
+  // 4 Cleanup Action Cards (Trash, Win Temp, %TEMP%, Clear RAM)
+  const actCards = [
+    { id: 'res_clean_trash', title: 'Clear Trash', sub: 'Recycle Bin', tag: 'Clean', icon: 'trash', col: '#f87171' },
+    { id: 'res_clean_win_temp', title: 'Win Temp', sub: 'System Cache', tag: 'Purge', icon: 'folder', col: '#38bdf8' },
+    { id: 'res_clean_user_temp', title: '%TEMP%', sub: 'User Temp', tag: 'Flush', icon: 'filex', col: '#fbbf24' },
+    { id: 'res_clean_ram', title: 'Clear RAM', sub: 'Free Memory', tag: 'Boost', icon: 'bolt', col: '#a78bfa' }
   ];
-  const bGap = 6;
-  const bW = Math.floor((contentW - bGap * 3) / 4);
-  const bH = 26;
-  btns.forEach((b, idx) => {
-    const bx = contentX + idx * (bW + bGap);
+  const actH = 74;
+  actCards.forEach((b, idx) => {
+    const bx = contentX + idx * (cardW + cardGap);
     const isHov = hoveredButtonId === b.id;
     ctx.beginPath();
-    ctx.roundRect(bx, clY, bW, bH, 7);
-    ctx.fillStyle = isHov ? (b.danger ? 'rgba(239,68,68,0.22)' : 'rgba(255,255,255,0.14)') : 'rgba(255,255,255,0.06)';
-    ctx.strokeStyle = isHov ? (b.danger ? 'rgba(239,68,68,0.5)' : 'rgba(255,255,255,0.22)') : 'rgba(255,255,255,0.10)';
+    ctx.roundRect(bx, clY, cardW, actH, 10);
+    ctx.fillStyle = isHov ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.035)';
+    ctx.strokeStyle = isHov ? colorWithAlpha(b.col, 0.55) : 'rgba(255, 255, 255, 0.08)';
     ctx.lineWidth = 1;
     ctx.fill();
     ctx.stroke();
-    ctx.font = '600 10px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = b.danger && isHov ? '#fca5a5' : '#f4f4f5';
+
+    // Colored icon badge top-left
+    ctx.beginPath();
+    ctx.roundRect(bx + 9, clY + 9, 22, 22, 6);
+    ctx.fillStyle = colorWithAlpha(b.col, 0.14);
+    ctx.strokeStyle = colorWithAlpha(b.col, 0.35);
+    ctx.fill();
+    ctx.stroke();
+    drawResBadgeIcon(b.icon, bx + 20, clY + 20, b.col);
+
+    // Top-right tag pill
+    ctx.font = '600 8.5px "Segoe UI Variable Text", Inter, sans-serif';
+    const tagW = Math.ceil(ctx.measureText(b.tag).width) + 10;
+    ctx.beginPath();
+    ctx.roundRect(bx + cardW - tagW - 8, clY + 11, tagW, 16, 5);
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fill();
+    ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(b.label, bx + bW / 2, clY + bH / 2 + 0.5);
-    interactiveButtons.push({ id: b.id, x: bx, y: clY, w: bW, h: bH });
+    ctx.fillText(b.tag, bx + cardW - tagW / 2 - 8, clY + 19);
+
+    ctx.font = '600 11px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#f4f4f5';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(b.title, bx + 9, clY + 38);
+
+    ctx.font = '400 9px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#71717a';
+    ctx.fillText(b.sub, bx + 9, clY + 54);
+
+    interactiveButtons.push({ id: b.id, x: bx, y: clY, w: cardW, h: actH });
   });
 
-  const optY = clY + bH + 8;
-  const optH = 28;
-  const optW = 104;
-  const isOptHov = hoveredButtonId === 'res_clean_optimize';
+  // Bottom Status + Optimize Pill Bar
+  const footY = clY + actH + 10;
+  const footH = 38;
   ctx.beginPath();
-  ctx.roundRect(contentX, optY, optW, optH, 8);
-  ctx.fillStyle = isOptHov ? '#2563eb' : 'rgba(37, 99, 235, 0.26)';
-  ctx.strokeStyle = '#3b82f6';
+  ctx.roundRect(contentX, footY, contentW, footH, 10);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
   ctx.lineWidth = 1;
   ctx.fill();
   ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(contentX + 14, footY + footH / 2, 3, 0, Math.PI * 2);
+  ctx.fillStyle = cleanupBusy ? '#fbbf24' : '#22c55e';
+  ctx.fill();
+
+  ctx.font = '500 10px "Segoe UI Variable Text", Inter, sans-serif';
+  ctx.fillStyle = '#cbd5e1';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const statusMsg = cleanupStatusText || 'System monitor active • Ready to optimize';
+  ctx.fillText(truncateToWidth(statusMsg, contentW - 128, ctx.font), contentX + 24, footY + footH / 2 + 0.5);
+
+  const optW = 94;
+  const optH = 26;
+  const optX = contentX + contentW - optW - 6;
+  const optY = footY + 6;
+  const isOptHov = hoveredButtonId === 'res_clean_optimize';
+  const optGrad = ctx.createLinearGradient(optX, optY, optX + optW, optY + optH);
+  optGrad.addColorStop(0, isOptHov ? '#38bdf8' : '#2563eb');
+  optGrad.addColorStop(1, isOptHov ? '#2563eb' : '#0284c7');
+  ctx.beginPath();
+  ctx.roundRect(optX, optY, optW, optH, 8);
+  ctx.fillStyle = optGrad;
+  ctx.fill();
+
   ctx.font = '700 10.5px "Segoe UI Variable Text", Inter, sans-serif';
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(cleanupBusy ? 'Working...' : 'Optimize', contentX + optW / 2, optY + optH / 2 + 0.5);
-  interactiveButtons.push({ id: 'res_clean_optimize', x: contentX, y: optY, w: optW, h: optH });
-
-  if (cleanupStatusText) {
-    ctx.font = '500 10px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = '#94a3b8';
-    ctx.textAlign = 'left';
-    ctx.fillText(truncateToWidth(cleanupStatusText, contentW - optW - 14, ctx.font), contentX + optW + 12, optY + optH / 2 + 0.5);
-  }
+  ctx.fillText(cleanupBusy ? 'Working...' : '✦ Optimize', optX + optW / 2, optY + optH / 2 + 0.5);
+  interactiveButtons.push({ id: 'res_clean_optimize', x: optX, y: optY, w: optW, h: optH });
 }
 
 // -------------------------------------------------------------
-// Screen Time View (Today's Active Screen Time + Top 5 Apps)
+// Screen Time View (iPhone / iOS Screen Time Style)
 // -------------------------------------------------------------
 function formatDurationShort(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -11328,69 +11535,130 @@ function formatDurationShort(sec) {
 }
 
 function renderScreenTimeView(x, y, w, h) {
-  const topY = y + 38;
+  const topY = y + 36;
   const contentX = x + 20;
   const contentW = w - 40;
   const st = screenTimeData || { totalSeconds: 0, apps: [] };
+  const apps = Array.isArray(st.apps) ? st.apps.slice(0, 5) : [];
+  const iosColors = ['#0a84ff', '#30d158', '#ff9f0a', '#bf5af2', '#ff375f'];
 
-  ctx.font = '700 14px "Segoe UI Variable Display", Inter, sans-serif';
-  ctx.fillStyle = '#ffffff';
+  // Top Header + Reset button
+  ctx.font = '600 11px "Segoe UI Variable Text", Inter, sans-serif';
+  ctx.fillStyle = '#94a3b8';
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`Screen Time • ${formatDurationShort(st.totalSeconds)}`, contentX, topY + 10);
+  ctx.textBaseline = 'top';
+  ctx.fillText('SCREEN TIME • TODAY', contentX, topY);
 
-  const rstW = 58;
-  const rstH = 22;
+  const rstW = 54;
+  const rstH = 20;
   const rstX = contentX + contentW - rstW;
-  const rstY = topY - 1;
+  const rstY = topY - 2;
   const isRstHov = hoveredButtonId === 'st_reset_today';
   ctx.beginPath();
-  ctx.roundRect(rstX, rstY, rstW, rstH, 6);
-  ctx.fillStyle = isRstHov ? 'rgba(239, 68, 68, 0.24)' : 'rgba(255, 255, 255, 0.06)';
+  ctx.roundRect(rstX, rstY, rstW, rstH, 10);
+  ctx.fillStyle = isRstHov ? 'rgba(239, 68, 68, 0.24)' : 'rgba(255, 255, 255, 0.07)';
   ctx.fill();
   ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
-  ctx.fillStyle = isRstHov ? '#fca5a5' : '#94a3b8';
+  ctx.fillStyle = isRstHov ? '#fca5a5' : '#cbd5e1';
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillText('Reset', rstX + rstW / 2, rstY + rstH / 2 + 0.5);
   interactiveButtons.push({ id: 'st_reset_today', x: rstX, y: rstY, w: rstW, h: rstH });
 
-  const apps = Array.isArray(st.apps) ? st.apps.slice(0, 5) : [];
-  const listY = topY + 30;
+  // Hero Total Time (iPhone Screen Time style)
+  ctx.font = '700 24px "Segoe UI Variable Display", Inter, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(formatDurationShort(st.totalSeconds), contentX, topY + 15);
+
+  // iOS Multi-Color Segmented Activity Bar
+  const segY = topY + 48;
+  const segH = 8;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(contentX, segY, contentW, segH, 4);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.fill();
+  ctx.clip();
+  const totalSec = Math.max(1, st.totalSeconds || apps.reduce((a, b) => a + (b.seconds || 0), 0));
+  let curSegX = contentX;
+  apps.forEach((app, idx) => {
+    const shareW = Math.max(4, Math.round(((app.seconds || 0) / totalSec) * contentW));
+    ctx.fillStyle = iosColors[idx % iosColors.length];
+    ctx.fillRect(curSegX, segY, shareW, segH);
+    curSegX += shareW + 1;
+  });
+  ctx.restore();
+
+  // iOS Grouped List Card (Top 5 Apps)
+  const listY = segY + 16;
+  const rowH = 30;
+  const listH = apps.length > 0 ? (apps.length * rowH) : 110;
+  ctx.beginPath();
+  ctx.roundRect(contentX, listY, contentW, listH, 12);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 1;
+  ctx.fill();
+  ctx.stroke();
+
   if (apps.length === 0) {
     ctx.font = '500 11.5px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#71717a';
     ctx.textAlign = 'center';
-    ctx.fillText('Tracking active apps today...', contentX + contentW / 2, listY + 56);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Tracking active apps today...', contentX + contentW / 2, listY + listH / 2);
     return;
   }
 
   const maxSec = Math.max(1, apps[0].seconds || 1);
-  const colors = ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24', '#f472b6'];
-  const rowH = 26;
-  const rowGap = 4;
-
   apps.forEach((app, idx) => {
-    const ry = listY + idx * (rowH + rowGap);
+    const ry = listY + idx * rowH;
+    const col = iosColors[idx % iosColors.length];
+
+    if (idx > 0) {
+      ctx.beginPath();
+      ctx.moveTo(contentX + 38, ry);
+      ctx.lineTo(contentX + contentW - 10, ry);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // App initial badge
+    ctx.beginPath();
+    ctx.roundRect(contentX + 10, ry + 5, 20, 20, 6);
+    ctx.fillStyle = colorWithAlpha(col, 0.22);
+    ctx.fill();
+    ctx.font = '700 10px "Segoe UI Variable Display", Inter, sans-serif';
+    ctx.fillStyle = col;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(app.name || 'A').charAt(0).toUpperCase(), contentX + 20, ry + 15.5);
+
     ctx.font = '600 11px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#f4f4f5';
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(truncateToWidth(app.name || 'App', contentW - 72, ctx.font), contentX, ry + 1);
+    ctx.fillText(truncateToWidth(app.name || 'App', 175, ctx.font), contentX + 38, ry + 15);
 
-    ctx.font = '600 10.5px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = '#94a3b8';
+    // Inline mini proportional bar + duration on right
+    const durX = contentX + contentW - 12;
+    ctx.font = '500 10.5px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#a1a1aa';
     ctx.textAlign = 'right';
-    ctx.fillText(formatDurationShort(app.seconds), contentX + contentW, ry + 1);
+    ctx.fillText(formatDurationShort(app.seconds), durX, ry + 15);
 
-    const barY = ry + 17;
+    const barMaxW = 92;
+    const barX = durX - 58 - barMaxW;
     ctx.beginPath();
-    ctx.roundRect(contentX, barY, contentW, 5, 2.5);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.roundRect(barX, ry + 13, barMaxW, 4, 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fill();
-    const pctW = Math.max(6, Math.round(contentW * Math.min(1, (app.seconds || 0) / maxSec)));
+    const fillW = Math.max(4, Math.round(barMaxW * Math.min(1, (app.seconds || 0) / maxSec)));
     ctx.beginPath();
-    ctx.roundRect(contentX, barY, pctW, 5, 2.5);
-    ctx.fillStyle = colors[idx % colors.length];
+    ctx.roundRect(barX, ry + 13, fillW, 4, 2);
+    ctx.fillStyle = col;
     ctx.fill();
   });
 }
