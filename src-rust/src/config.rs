@@ -35,7 +35,7 @@ pub fn append_log(file_name: &str, msg: &str) {
 pub fn default_config_map() -> Map<String, Value> {
     match json!({
         "version": APP_VERSION,
-        "animationSpeed": 1.0,
+        "animationSpeed": 0.6,
         "islandOpacity": 0.95,
         "liquidGlass": false,
         "liteMode": false,
@@ -52,16 +52,24 @@ pub fn default_config_map() -> Map<String, Value> {
             "agent",
             "dropzone",
             "clipboard",
+            "resources",
+            "screentime",
             "settings"
         ],
-        "tabBarHidden": [],
+        "tabBarHidden": [
+            "resources",
+            "screentime"
+        ],
         "dynamicLyrics": true,
         "liveLyrics": true,
+        "songAnnouncementPopup": true,
+        "alwaysShowResources": false,
+        "allowSystemCleanup": false,
         "albumColorGradient": true,
         "gameMode": true,
         "soundEffects": true,
         "soundVolume": 0.7,
-        "soundPreset": "modern",
+        "soundPreset": "soft",
         "fontFamily": "Segoe UI Variable Text",
         "fpsLimit": 0,
         "onboardingCompleted": false,

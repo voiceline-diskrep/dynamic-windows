@@ -50,7 +50,7 @@ test('SoundFXManager: force preview plays even when disabled', () => {
 
 test('SoundFXManager: preset configuration and safe execution across all presets', () => {
   const sfx = new SoundFXManager();
-  assert.strictEqual(sfx.getPreset(), 'modern');
+  assert.strictEqual(sfx.getPreset(), 'soft');
 
   const presets = ['modern', 'mechanical', 'soft', 'retro'];
   const sounds = ['expand', 'collapse', 'tap', 'notification', 'timer_done', 'drop', 'switch'];

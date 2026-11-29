@@ -16,7 +16,7 @@ const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 
 const DEFAULT_CONFIG = {
   version: '1.4.35',
-  animationSpeed: 1.0,
+  animationSpeed: 0.6,
   islandOpacity: 0.95, // 0.40 to 1.00 frosted glass opacity
   liquidGlass: false, // Apple-inspired translucent, light-reactive glass panels
   liteMode: false, // Performance mode: solid opaque black, reduced motion, line-by-line lyrics, no album gradient
@@ -28,7 +28,7 @@ const DEFAULT_CONFIG = {
   gameMode: true, // Auto-hide in full-screen games (default on)
   soundEffects: true, // Tactical Web Audio UI sound effects
   soundVolume: 0.7, // 0.05 to 1.00 volume
-  soundPreset: 'modern', // 'modern' | 'mechanical' | 'soft' | 'retro'
+  soundPreset: 'soft', // 'modern' | 'mechanical' | 'soft' | 'retro'
   fontFamily: 'Segoe UI Variable Text', // App-wide typography: 'Segoe UI Variable Text' | custom
   fpsLimit: 0, // 0 = Uncapped, or 30 / 60 / 90 / 144
   userName: '', // Personalized user name for greetings and dynamic island interactions

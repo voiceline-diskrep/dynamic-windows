@@ -21,7 +21,7 @@ class SoundFXManager {
   constructor() {
     this.enabled = true;
     this.volume = 0.7; // 0.0 to 1.0
-    this.preset = 'modern'; // 'modern' | 'mechanical' | 'soft' | 'retro'
+    this.preset = 'soft'; // 'modern' | 'mechanical' | 'soft' | 'retro'
     this.audioCtx = null;
     this.masterGain = null;
     this._lastPlayTimes = {};

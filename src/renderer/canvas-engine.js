@@ -640,7 +640,7 @@ const UI = {
 // State
 let displayMode = 'island'; // 'island' | 'notch'
 let animProgress = 0.0; // 0.0 = resting, 1.0 = expanded
-let animSpeedMultiplier = 1.0; // User-controlled opening/closing speed multiplier
+let animSpeedMultiplier = 0.6; // User-controlled opening/closing speed multiplier (default 0.6x)
 let targetProgress = 0.0;
 let lastAnimState = 'resting';
 let isHovered = false;
@@ -654,11 +654,21 @@ let navIndicatorY = null;
 let navIndicatorH = null;
 let isNavPillAnimating = false;
 let tabBarPosition = 'top'; // 'left' | 'top' | 'right' | 'bottom'
-const DEFAULT_TAB_ORDER = ['home', 'notifications', 'calendar', 'clock', 'todo', 'media', 'agent', 'dropzone', 'clipboard', 'settings'];
+const DEFAULT_TAB_ORDER = ['home', 'notifications', 'calendar', 'clock', 'todo', 'media', 'agent', 'dropzone', 'clipboard', 'resources', 'screentime', 'settings'];
 let tabBarOrder = DEFAULT_TAB_ORDER.slice();
-let tabBarHidden = [];
+let tabBarHidden = ['resources', 'screentime'];
 let currentRailW = 44;
 let targetRailW = 44;
+let songAnnouncementEnabled = true;
+let alwaysShowResources = false;
+let allowSystemCleanup = false;
+let systemResources = { cpu: 0, ramPct: 0, ramUsedGb: 0, ramTotalGb: 0, gpu: 0, netDownKbps: 0, netUpKbps: 0 };
+let screenTimeData = { date: '', totalSeconds: 0, apps: [] };
+let cleanupConfirmAction = null; // 'trash' | 'optimize' | null
+let cleanupStatusText = '';
+let cleanupBusy = false;
+let btPopupDevice = null;
+let btPopupUntil = 0;
 let fpsLimit = 0; // 0 = Uncapped, or 30 / 60 / 90 / 144
 let lastFpsFrameAt = 0;
 let displayModeBtnAnim = 0.0; // 0.0 = island, 1.0 = notch
@@ -901,7 +911,7 @@ let liteModeEnabled = false;
 let reducedMotionEnabled = false;
 
 function isReducedMotionActive() {
-  return Boolean(reducedMotionEnabled || liteModeEnabled);
+  return Boolean(reducedMotionEnabled);
 }
 
 function syncReducedMotionState() {
@@ -2405,7 +2415,7 @@ const SONG_POPUP_HEIGHT = 344;
 const SONG_POPUP_WIDTH = 280;
 
 function triggerSongAnnouncement() {
-  if (isTucked) return;
+  if (!songAnnouncementEnabled || isTucked) return;
   songPopupActiveUntil = performance.now() + SONG_POPUP_DURATION_MS;
   hoveredDuringSongPopup = false;
 }
@@ -3441,6 +3451,80 @@ function handleButtonClick(id, data) {
   } else if (id === 'nav_agent') {
     switchTab('agent');
     targetProgress = 1.0;
+  } else if (id === 'nav_resources') {
+    switchTab('resources');
+    cleanupConfirmAction = null;
+    ipcRenderer.send('set-active-view', 'resources');
+    ipcRenderer.invoke('get-system-resources').then(res => {
+      if (res) { systemResources = res; requestFrame(); }
+    }).catch(() => {});
+  } else if (id === 'nav_screentime') {
+    switchTab('screentime');
+    ipcRenderer.send('set-active-view', 'screentime');
+    ipcRenderer.invoke('get-screentime').then(res => {
+      if (res) { screenTimeData = res; requestFrame(); }
+    }).catch(() => {});
+  } else if (id === 'res_toggle_always_show') {
+    alwaysShowResources = !alwaysShowResources;
+    soundFX.play('switch');
+    ipcRenderer.invoke('save-app-settings', { alwaysShowResources });
+    requestFrame();
+  } else if (id === 'res_allow_cleanup') {
+    allowSystemCleanup = true;
+    soundFX.play('switch');
+    ipcRenderer.invoke('save-app-settings', { allowSystemCleanup: true });
+    requestFrame();
+  } else if (id === 'res_clean_trash') {
+    cleanupConfirmAction = 'trash';
+    soundFX.play('tap');
+    requestFrame();
+  } else if (id === 'res_clean_optimize') {
+    cleanupConfirmAction = 'optimize';
+    soundFX.play('tap');
+    requestFrame();
+  } else if (id === 'res_confirm_cancel') {
+    cleanupConfirmAction = null;
+    soundFX.play('tap');
+    requestFrame();
+  } else if (id === 'res_confirm_yes' && cleanupConfirmAction) {
+    const act = cleanupConfirmAction;
+    cleanupConfirmAction = null;
+    cleanupBusy = true;
+    cleanupStatusText = act === 'trash' ? 'Emptying Recycle Bin...' : 'Optimizing system...';
+    soundFX.play('switch');
+    requestFrame();
+    ipcRenderer.invoke('run-system-cleanup', act).then(res => {
+      cleanupBusy = false;
+      cleanupStatusText = (res && res.summary) ? res.summary : 'Done';
+      requestFrame();
+    }).catch(() => {
+      cleanupBusy = false;
+      cleanupStatusText = 'Cleanup failed';
+      requestFrame();
+    });
+  } else if (id === 'res_clean_win_temp' || id === 'res_clean_user_temp' || id === 'res_clean_ram') {
+    if (!cleanupBusy) {
+      const act = id.replace('res_clean_', '');
+      cleanupBusy = true;
+      cleanupStatusText = 'Cleaning...';
+      soundFX.play('tap');
+      requestFrame();
+      ipcRenderer.invoke('run-system-cleanup', act).then(res => {
+        cleanupBusy = false;
+        cleanupStatusText = (res && res.summary) ? res.summary : 'Done';
+        requestFrame();
+      }).catch(() => {
+        cleanupBusy = false;
+        cleanupStatusText = 'Cleanup failed';
+        requestFrame();
+      });
+    }
+  } else if (id === 'st_reset_today') {
+    soundFX.play('tap');
+    ipcRenderer.invoke('reset-screentime').then(res => {
+      if (res) screenTimeData = res;
+      requestFrame();
+    }).catch(() => {});
   } else if (id === 'nav_call') {
     switchTab('call');
   } else if (id === 'media_toggle_tab_lyrics') {
@@ -3870,6 +3954,39 @@ ipcRenderer.on('start-onboarding', (event, data) => {
     window.startDynamicOnboarding(Boolean(data && data.replay));
   }
 });
+ipcRenderer.on('song-popup-config-changed', (event, data) => {
+  if (data && typeof data.enabled === 'boolean') {
+    songAnnouncementEnabled = data.enabled;
+    if (!songAnnouncementEnabled) dismissSongAnnouncement();
+  }
+});
+ipcRenderer.on('resources-config-changed', (event, data) => {
+  if (data && typeof data === 'object') {
+    if (typeof data.alwaysShowResources === 'boolean') alwaysShowResources = data.alwaysShowResources;
+    if (typeof data.allowSystemCleanup === 'boolean') allowSystemCleanup = data.allowSystemCleanup;
+    requestFrame();
+  }
+});
+ipcRenderer.on('system-resources-updated', (event, data) => {
+  if (data && typeof data === 'object') {
+    systemResources = data;
+    if (alwaysShowResources || currentView === 'resources') requestFrame();
+  }
+});
+ipcRenderer.on('screentime-updated', (event, data) => {
+  if (data && typeof data === 'object') {
+    screenTimeData = data;
+    if (currentView === 'screentime') requestFrame();
+  }
+});
+ipcRenderer.on('bluetooth-connected', (event, dev) => {
+  if (dev && dev.name) {
+    btPopupDevice = dev;
+    btPopupUntil = performance.now() + 4200;
+    soundFX.play('notification');
+    requestFrame();
+  }
+});
 ipcRenderer.on('performance-settings-changed', (event, data) => {
   if (data && typeof data === 'object') {
     if (typeof data.liteMode === 'boolean') liteModeEnabled = data.liteMode;
@@ -3992,6 +4109,15 @@ try {
       }
       if (typeof res.config.fpsLimit === 'number') {
         fpsLimit = Math.max(0, Math.round(res.config.fpsLimit));
+      }
+      if (typeof res.config.songAnnouncementPopup === 'boolean') {
+        songAnnouncementEnabled = res.config.songAnnouncementPopup;
+      }
+      if (typeof res.config.alwaysShowResources === 'boolean') {
+        alwaysShowResources = res.config.alwaysShowResources;
+      }
+      if (typeof res.config.allowSystemCleanup === 'boolean') {
+        allowSystemCleanup = res.config.allowSystemCleanup;
       }
       if (typeof res.config.fontFamily === 'string' && res.config.fontFamily.trim()) {
         applyFontFamily(res.config.fontFamily);
@@ -4238,8 +4364,11 @@ function animate(now) {
     clearTimeout(idleFrameTimeout);
     idleFrameTimeout = null;
   }
-  if (fpsLimit > 0 && lastFpsFrameAt > 0) {
-    const minFrameMs = 1000 / fpsLimit;
+  const effectiveFpsCap = liteModeEnabled
+    ? (fpsLimit > 0 ? Math.min(fpsLimit, 60) : 60)
+    : fpsLimit;
+  if (effectiveFpsCap > 0 && lastFpsFrameAt > 0) {
+    const minFrameMs = 1000 / effectiveFpsCap;
     if ((now - lastFpsFrameAt) < (minFrameMs - 0.5)) {
       animFrameRequested = true;
       requestAnimationFrame(animate);
@@ -4351,10 +4480,10 @@ function animate(now) {
     currentRestingWidth += (targetRestW - currentRestingWidth) * (1 - Math.exp(-restSpeed * dt));
   }
 
-  // Song Announcement Downward Popup Spring & Hover Tracking
+  // Song Announcement Downward Popup Spring & Hover-to-Hide
   const isHoveredOverPopup = (songPopupProgress > 0.05 || songPopupActiveUntil > now) && mouseX >= 0 && mouseY >= 0 && pointInRect(mouseX, mouseY, (window.innerWidth - getTargetWidth(animProgress)) / 2 - 8, (displayMode === 'notch' ? 0 : 8) - 4, getTargetWidth(animProgress) + 16, getTargetHeight(animProgress) + 16);
-  if (isHoveredOverPopup) {
-    hoveredDuringSongPopup = true;
+  if (isHoveredOverPopup && songPopupActiveUntil > now) {
+    dismissSongAnnouncement();
   }
   const isSongPopupActive = songPopupActiveUntil > now && animProgress < 0.2;
   const targetSongPopupProgress = isSongPopupActive ? 1.0 : 0.0;
@@ -4493,15 +4622,19 @@ window.addEventListener('wheel', (e) => {
     if (hoveredButtonId === 'timer_col_h' || hoveredButtonId === 'timer_inc_h' || hoveredButtonId === 'timer_dec_h') {
       e.preventDefault();
       adjustTimerHours(delta);
+      soundFX.play('tap');
     } else if (hoveredButtonId === 'timer_col_m' || hoveredButtonId === 'timer_inc_m' || hoveredButtonId === 'timer_dec_m') {
       e.preventDefault();
       adjustTimerMins(delta);
+      soundFX.play('tap');
     } else if (hoveredButtonId === 'timer_col_s' || hoveredButtonId === 'timer_inc_s' || hoveredButtonId === 'timer_dec_s') {
       e.preventDefault();
       adjustTimerSecs(delta);
+      soundFX.play('tap');
     } else if (hoveredButtonId && hoveredButtonId.startsWith('timer_')) {
       e.preventDefault();
       adjustTimerMins(delta);
+      soundFX.play('tap');
     }
   } else if (currentView === 'clock' && clockSubMode === 'alarm') {
     const delta = e.deltaY < 0 ? 1 : -1;
@@ -4580,6 +4713,11 @@ function getTargetRestingWidth() {
   const mediaChromeW = (batteryState && batteryState.hasBattery) ? 178 : 148;
 
   // Active timer renders in a detached right island, so the main clock pill stays compact
+  if (hasMedia) {
+    // ... existing media resting pill width
+  } else if (alwaysShowResources) {
+    mainPillW = Math.max(mainPillW, (batteryState && batteryState.hasBattery) ? 218 : 172);
+  }
   if (hasMedia) {
     const roll = getPillRollingLyric();
     let textToMeasure = '';
@@ -4719,7 +4857,8 @@ function getTargetExpandedHeightForView(view) {
     clockSubMode,
     alarmsCount: (alarmsList && alarmsList.length) || 0,
     projectCount: getActiveProjects().length,
-    liveLyricsEnabled: liveLyricsEnabled && mediaTabLyricsVisible
+    liveLyricsEnabled: liveLyricsEnabled && mediaTabLyricsVisible,
+    notifCount: (notificationList && notificationList.length) || 0
   });
   if (view === 'home') {
     if (tabBarPosition === 'left' || tabBarPosition === 'right') {
@@ -5392,6 +5531,91 @@ function render() {
       ctx.fillRect(x - topFillet, y, w + topFillet * 2, h);
     }
     ctx.restore();
+  }
+
+  // 5b. Bluetooth Newly-Connected Device Popup Pill (4.2s auto-hide, hover to dismiss)
+  if (btPopupDevice && btPopupUntil > performance.now()) {
+    const btW = 248;
+    const btH = 44;
+    const btX = (window.innerWidth - btW) / 2;
+    const btY = y + h + 10;
+    const isBtHov = mouseX >= 0 && mouseY >= 0 && pointInRect(mouseX, mouseY, btX - 4, btY - 4, btW + 8, btH + 8);
+    if (isBtHov) {
+      btPopupUntil = 0;
+      btPopupDevice = null;
+    } else {
+      const rem = btPopupUntil - performance.now();
+      const btAlpha = Math.min(1, rem / 260);
+      ctx.save();
+      ctx.globalAlpha = btAlpha;
+      drawBlurredCapsuleShadow(ctx, {
+        x: btX, y: btY, w: btW, h: btH, radius: 22,
+        useBezelLump: false, blur: 14, offsetY: 4, color: 'rgba(0,0,0,0.52)', preferSprite: true
+      });
+      ctx.beginPath();
+      ctx.roundRect(btX, btY, btW, btH, 22);
+      ctx.fillStyle = 'rgba(16, 16, 20, 0.94)';
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.stroke();
+
+      // Vector Bluetooth symbol on left
+      const bx = btX + 20;
+      const by = btY + btH / 2;
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx - 3.5, by - 4);
+      ctx.lineTo(bx + 3.5, by + 3.5);
+      ctx.lineTo(bx, by + 7);
+      ctx.lineTo(bx, by - 7);
+      ctx.lineTo(bx + 3.5, by - 3.5);
+      ctx.lineTo(bx - 3.5, by + 4);
+      ctx.stroke();
+      ctx.restore();
+
+      // Device Name + "Connected"
+      const hasBatt = typeof btPopupDevice.battery === 'number' && btPopupDevice.battery >= 0;
+      const maxNameW = hasBatt ? (btW - 96) : (btW - 56);
+      ctx.font = '600 11.5px "Segoe UI Variable Display", Inter, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(truncateToWidth(btPopupDevice.name || 'Bluetooth', maxNameW, ctx.font), btX + 36, btY + 8);
+      ctx.font = '500 9.5px "Segoe UI Variable Text", Inter, sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('Bluetooth Connected', btX + 36, btY + 24);
+
+      // Battery ring + percentage on right
+      if (hasBatt) {
+        const pct = Math.max(0, Math.min(100, Math.round(btPopupDevice.battery)));
+        const rcx = btX + btW - 26;
+        const rcy = btY + btH / 2;
+        const rad = 12;
+        const col = pct > 40 ? '#22c55e' : (pct > 20 ? '#eab308' : '#ef4444');
+        ctx.beginPath();
+        ctx.arc(rcx, rcy, rad, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(rcx, rcy, rad, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * pct) / 100);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.font = '700 8.5px "Segoe UI Variable Text", Inter, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${pct}%`, rcx, rcy + 0.5);
+      }
+      ctx.restore();
+    }
   }
 
   // 5. Game Mode Toast / Status Notification
@@ -6174,6 +6398,38 @@ function renderRestingPill(x, y, w, h, alpha) {
         isHovered: isRestingHomeHov,
         alpha
       });
+    } else if (alwaysShowResources) {
+      // Desktop with Always-Show CPU % beside clock
+      const cpuPct = Math.max(0, Math.min(100, Math.round((systemResources && systemResources.cpu) || 0)));
+      const cpuX = x + 13;
+      const cy = y + h / 2;
+      ctx.save();
+      ctx.strokeStyle = cpuPct > 80 ? '#f87171' : (cpuPct > 50 ? '#fbbf24' : '#38bdf8');
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(cpuX, cy - 4.5, 9, 9, 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cpuX + 2.5, cy - 6.5); ctx.lineTo(cpuX + 2.5, cy - 4.5);
+      ctx.moveTo(cpuX + 6.5, cy - 6.5); ctx.lineTo(cpuX + 6.5, cy - 4.5);
+      ctx.moveTo(cpuX + 2.5, cy + 4.5); ctx.lineTo(cpuX + 2.5, cy + 6.5);
+      ctx.moveTo(cpuX + 6.5, cy + 4.5); ctx.lineTo(cpuX + 6.5, cy + 6.5);
+      ctx.stroke();
+      ctx.font = '600 10.5px "Segoe UI Variable Text", Inter, sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${cpuPct}%`, cpuX + 13, cy + 0.5);
+      ctx.restore();
+
+      drawRollingTime(ctx, 'resting_pill_clock', timeStr, x + w - 14, cy, {
+        font: '600 12px "Segoe UI Variable Display", Inter, sans-serif',
+        fillStyle: '#f4f4f5',
+        align: 'right',
+        baseline: 'middle',
+        isHovered: isRestingHomeHov,
+        alpha
+      });
     } else {
       // Desktop: Pure minimalist centered clock with mechanical rolling tumbler lock animation
       drawRollingTime(ctx, 'resting_pill_clock', timeStr, x + w / 2, y + h / 2, {
@@ -6510,6 +6766,10 @@ function renderViewContent(view, x, y, w, h) {
     renderDropZoneView(x, y, w, h);
   } else if (view === 'clipboard') {
     renderClipboardView(x, y, w, h);
+  } else if (view === 'resources') {
+    renderResourcesView(x, y, w, h);
+  } else if (view === 'screentime') {
+    renderScreenTimeView(x, y, w, h);
   } else if (view === 'prompt') {
     renderPromptView(x, y, w, h);
   }
@@ -7023,6 +7283,28 @@ function drawNavTabIcon(c, tabId, cx, cy, color, hasBadge = false) {
     c.beginPath();
     c.roundRect(cx - 1.8, cy - 4.8, 3.6, 2.0, 0.8);
     c.stroke();
+  } else if (tabId === 'nav_resources') {
+    // CPU microchip icon
+    c.beginPath();
+    c.roundRect(cx - 3.2, cy - 3.2, 6.4, 6.4, 1.3);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(cx - 1.5, cy - 5.0); c.lineTo(cx - 1.5, cy - 3.2);
+    c.moveTo(cx + 1.5, cy - 5.0); c.lineTo(cx + 1.5, cy - 3.2);
+    c.moveTo(cx - 1.5, cy + 3.2); c.lineTo(cx - 1.5, cy + 5.0);
+    c.moveTo(cx + 1.5, cy + 3.2); c.lineTo(cx + 1.5, cy + 5.0);
+    c.moveTo(cx - 5.0, cy - 1.5); c.lineTo(cx - 3.2, cy - 1.5);
+    c.moveTo(cx - 5.0, cy + 1.5); c.lineTo(cx - 3.2, cy + 1.5);
+    c.moveTo(cx + 3.2, cy - 1.5); c.lineTo(cx + 5.0, cy - 1.5);
+    c.moveTo(cx + 3.2, cy + 1.5); c.lineTo(cx + 5.0, cy + 1.5);
+    c.stroke();
+  } else if (tabId === 'nav_screentime') {
+    // Activity / Screen Time 3-bar chart icon
+    c.beginPath();
+    c.roundRect(cx - 4.2, cy + 0.4, 2.0, 3.8, 0.7);
+    c.roundRect(cx - 1.0, cy - 3.8, 2.0, 8.0, 0.7);
+    c.roundRect(cx + 2.2, cy - 1.4, 2.0, 5.6, 0.7);
+    c.stroke();
   } else if (tabId === 'nav_settings') {
     c.beginPath();
     c.arc(cx, cy, 1.8, 0, Math.PI * 2);
@@ -7050,6 +7332,8 @@ function getConfiguredNavItems() {
     agent: { id: 'nav_agent', label: 'AI', badge: hasActiveAgent() },
     dropzone: { id: 'nav_dropzone', label: 'Shelf' },
     clipboard: { id: 'nav_clipboard', label: 'Clip' },
+    resources: { id: 'nav_resources', label: 'Stats' },
+    screentime: { id: 'nav_screentime', label: 'Time' },
     settings: { id: 'nav_settings', label: 'Settings' }
   };
   const hiddenSet = new Set((tabBarHidden || []).filter(id => id !== 'home' && id !== 'settings'));
@@ -10734,126 +11018,381 @@ function renderDropZoneView(x, y, w, h) {
     ctx.font = '400 11px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillText('Split into One-Time Use or Keep when dragging in', contentX + contentW / 2, listY + emptyH / 2 + 28);
   } else {
-    // Full-width vertical rows
-    const rowH = 38;
-    const rowGap = 6;
-    const maxRows = Math.min(dropZoneFiles.length, 3);
+    // Neat 3-column square tile grid (3 side-by-side per row, wrapping cleanly downwards)
+    const cols = 3;
+    const tileGap = 10;
+    const tileW = Math.floor((contentW - tileGap * (cols - 1)) / cols);
+    const tileH = 78;
+    const maxItems = Math.min(dropZoneFiles.length, 6);
 
-    for (let i = 0; i < maxRows; i++) {
+    for (let i = 0; i < maxItems; i++) {
       const file = dropZoneFiles[i];
-      const ry = listY + i * (rowH + rowGap);
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const tx = contentX + col * (tileW + tileGap);
+      const ty = listY + row * (tileH + tileGap);
       const isRowHov = hoveredButtonId === `dropzone_row_${i}`;
 
-      // Row clickable target (opens file when row is clicked)
       interactiveButtons.push({
         id: `dropzone_row_${i}`,
         data: file.path || file.name,
         oneTime: Boolean(file.oneTime),
-        x: contentX,
-        y: ry,
-        w: contentW - 95,
-        h: rowH
+        x: tx,
+        y: ty,
+        w: tileW - 22,
+        h: tileH
       });
 
-      // Row background
+      // Square card container
       ctx.beginPath();
-      ctx.roundRect(contentX, ry, contentW, rowH, 8);
-      ctx.fillStyle = isRowHov ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.035)';
+      ctx.roundRect(tx, ty, tileW, tileH, 10);
+      ctx.fillStyle = isRowHov ? 'rgba(255, 255, 255, 0.09)' : 'rgba(255, 255, 255, 0.04)';
       ctx.fill();
       ctx.lineWidth = 1;
-      ctx.strokeStyle = isRowHov ? 'rgba(59, 130, 246, 0.4)' : 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle = isRowHov ? 'rgba(59, 130, 246, 0.45)' : 'rgba(255, 255, 255, 0.08)';
       ctx.stroke();
 
-      // Custom Vector File/Folder Symbol (no emoji)
-      drawVectorSymbol(ctx, file.isDirectory ? 'folder' : 'file', contentX + 20, ry + rowH / 2, 14, '#cbd5e1');
-
-      // File Name
-      ctx.fillStyle = '#f4f4f5';
-      ctx.font = '600 12px "Segoe UI Variable Text", Inter, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      const truncName = truncateText(file.name, 30);
-      ctx.fillText(truncName, contentX + 38, ry + rowH / 2 - 6);
-
-      // File Size
-      ctx.fillStyle = '#71717a';
-      ctx.font = '400 10.5px "Segoe UI Variable Text", Inter, sans-serif';
-      ctx.fillText(formatBytes(file.size), contentX + 38, ry + rowH / 2 + 8);
-
-      // Badge for One-Time vs Keep (custom vector symbol + clean text)
-      const badgeText = file.oneTime ? '1-Time' : 'Keep';
-      const badgeBg = file.oneTime ? 'rgba(245, 158, 11, 0.18)' : 'rgba(16, 185, 129, 0.18)';
-      const badgeBorder = file.oneTime ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.45)';
+      // Top-left mode emblem (1-Time amber bolt vs Keep green pin)
       const badgeColor = file.oneTime ? '#fbbf24' : '#34d399';
-      const badgeW = 54;
-      const badgeH = 16;
-      const badgeX = contentX + contentW - 152;
-      const badgeY = ry + (rowH - badgeH) / 2;
+      drawVectorSymbol(ctx, file.oneTime ? 'bolt' : 'pin', tx + 11, ty + 11, 8, badgeColor);
 
-      ctx.beginPath();
-      ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 4);
-      ctx.fillStyle = badgeBg;
-      ctx.strokeStyle = badgeBorder;
-      ctx.lineWidth = 1;
-      ctx.fill();
-      ctx.stroke();
-
-      drawVectorSymbol(ctx, file.oneTime ? 'bolt' : 'pin', badgeX + 9, badgeY + badgeH / 2, 8, badgeColor);
-      ctx.font = '600 8.5px "Segoe UI Variable Text", Inter, sans-serif';
-      ctx.fillStyle = badgeColor;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(badgeText, badgeX + 16, badgeY + badgeH / 2);
-
-      // Dedicated Open ↗ Button
-      const openBtnW = 50;
-      const openBtnH = 22;
-      const openBtnX = contentX + contentW - 90;
-      const openBtnY = ry + (rowH - openBtnH) / 2;
-      const isOpenHov = hoveredButtonId === `dropzone_open_file_${i}`;
-      interactiveButtons.push({
-        id: `dropzone_open_file_${i}`,
-        data: file.path || file.name,
-        oneTime: Boolean(file.oneTime),
-        x: openBtnX,
-        y: openBtnY,
-        w: openBtnW,
-        h: openBtnH
-      });
-
-      ctx.beginPath();
-      ctx.roundRect(openBtnX, openBtnY, openBtnW, openBtnH, 6);
-      ctx.fillStyle = isOpenHov ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.10)';
-      ctx.strokeStyle = isOpenHov ? 'rgba(255, 255, 255, 0.36)' : 'rgba(255, 255, 255, 0.18)';
-      ctx.lineWidth = 1;
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.font = '600 10px "Segoe UI Variable Text", Inter, sans-serif';
-      ctx.fillStyle = '#f4f4f5';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('Open ↗', openBtnX + openBtnW / 2, openBtnY + openBtnH / 2);
-
-      // Delete ✕ Button
-      const delX = contentX + contentW - 28;
-      const delY = ry + (rowH - 20) / 2;
-      const delSize = 20;
+      // Top-right Delete ✕ Button
+      const delSize = 18;
+      const delX = tx + tileW - delSize - 4;
+      const delY = ty + 4;
       const isDelHov = hoveredButtonId === `dropzone_delete_file_${i}`;
       interactiveButtons.push({ id: `dropzone_delete_file_${i}`, data: file.name, x: delX, y: delY, w: delSize, h: delSize });
 
       ctx.beginPath();
-      ctx.roundRect(delX, delY, delSize, delSize, 4);
-      ctx.fillStyle = isDelHov ? 'rgba(239, 68, 68, 0.25)' : 'transparent';
+      ctx.roundRect(delX, delY, delSize, delSize, 5);
+      ctx.fillStyle = isDelHov ? 'rgba(239, 68, 68, 0.28)' : 'transparent';
       ctx.fill();
 
-      ctx.font = '600 11px sans-serif';
+      ctx.font = '600 9.5px sans-serif';
       ctx.fillStyle = isDelHov ? '#ef4444' : '#71717a';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('✕', delX + delSize / 2, delY + delSize / 2);
+
+      // Centered Vector File/Folder Icon
+      drawVectorSymbol(ctx, file.isDirectory ? 'folder' : 'file', tx + tileW / 2, ty + 28, 18, '#e4e4e7');
+
+      // Truncated File Name
+      ctx.fillStyle = '#f4f4f5';
+      ctx.font = '600 10.5px "Segoe UI Variable Text", Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateToWidth(file.name, tileW - 14, ctx.font), tx + tileW / 2, ty + 52);
+
+      // File Size
+      ctx.fillStyle = '#71717a';
+      ctx.font = '400 9px "Segoe UI Variable Text", Inter, sans-serif';
+      ctx.fillText(formatBytes(file.size), tx + tileW / 2, ty + 66);
     }
   }
+}
+
+// -------------------------------------------------------------
+// System Resources & Cleanup View (CPU, RAM, GPU, Wi-Fi + Cleanup Tools)
+// -------------------------------------------------------------
+function formatNetSpeed(kbps) {
+  const v = Number(kbps) || 0;
+  if (v >= 1024) return `${(v / 1024).toFixed(1)} MB/s`;
+  return `${Math.round(v)} KB/s`;
+}
+
+function renderResourcesView(x, y, w, h) {
+  const topY = y + 38;
+  const contentX = x + 18;
+  const contentW = w - 36;
+
+  ctx.font = '700 14px "Segoe UI Variable Display", Inter, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('System Resources', contentX, topY + 10);
+
+  const asW = 96;
+  const asH = 22;
+  const asX = contentX + contentW - asW;
+  const asY = topY - 1;
+  const isAsHov = hoveredButtonId === 'res_toggle_always_show';
+  ctx.beginPath();
+  ctx.roundRect(asX, asY, asW, asH, 11);
+  ctx.fillStyle = alwaysShowResources ? 'rgba(56, 189, 248, 0.24)' : (isAsHov ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)');
+  ctx.strokeStyle = alwaysShowResources ? 'rgba(56, 189, 248, 0.55)' : 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 1;
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
+  ctx.fillStyle = alwaysShowResources ? '#e0f2fe' : '#cbd5e1';
+  ctx.textAlign = 'center';
+  ctx.fillText(alwaysShowResources ? '● Always Show' : 'Always Show', asX + asW / 2, asY + asH / 2 + 0.5);
+  interactiveButtons.push({ id: 'res_toggle_always_show', x: asX, y: asY, w: asW, h: asH });
+
+  const cardY = topY + 28;
+  const cardH = 68;
+  const cardGap = 8;
+  const cardW = Math.floor((contentW - cardGap * 3) / 4);
+  const res = systemResources || {};
+  const metrics = [
+    { label: 'CPU', val: `${Math.round(res.cpu || 0)}%`, sub: 'Processor', pct: (res.cpu || 0) / 100, col: '#38bdf8' },
+    { label: 'RAM', val: `${Math.round(res.ramPct || 0)}%`, sub: `${res.ramUsedGb || 0}/${res.ramTotalGb || 0} GB`, pct: (res.ramPct || 0) / 100, col: '#a78bfa' },
+    { label: 'GPU', val: `${Math.round(res.gpu || 0)}%`, sub: '3D Engine', pct: (res.gpu || 0) / 100, col: '#34d399' },
+    { label: 'Wi-Fi', val: formatNetSpeed(res.netDownKbps), sub: `↑ ${formatNetSpeed(res.netUpKbps)}`, pct: Math.min(1, (res.netDownKbps || 0) / 10240), col: '#fbbf24' }
+  ];
+
+  metrics.forEach((m, idx) => {
+    const cx = contentX + idx * (cardW + cardGap);
+    ctx.beginPath();
+    ctx.roundRect(cx, cardY, cardW, cardH, 10);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(m.label, cx + 10, cardY + 8);
+
+    ctx.font = '700 15px "Segoe UI Variable Display", Inter, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(truncateToWidth(m.val, cardW - 18, ctx.font), cx + 10, cardY + 22);
+
+    ctx.font = '400 9px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#71717a';
+    ctx.fillText(truncateToWidth(m.sub, cardW - 18, ctx.font), cx + 10, cardY + 42);
+
+    const barW = cardW - 20;
+    ctx.beginPath();
+    ctx.roundRect(cx + 10, cardY + cardH - 8, barW, 3, 1.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    const fillW = Math.max(3, Math.round(barW * Math.max(0, Math.min(1, m.pct))));
+    ctx.beginPath();
+    ctx.roundRect(cx + 10, cardY + cardH - 8, fillW, 3, 1.5);
+    ctx.fillStyle = m.col;
+    ctx.fill();
+  });
+
+  const clY = cardY + cardH + 12;
+  if (!allowSystemCleanup) {
+    ctx.beginPath();
+    ctx.roundRect(contentX, clY, contentW, 56, 10);
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = 1;
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '600 11px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#d4d4d8';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('System Cleanup & RAM Optimizer', contentX + 12, clY + 20);
+    ctx.font = '400 9.5px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#71717a';
+    ctx.fillText('Allow clearing Recycle Bin, Temp, %TEMP%, and RAM', contentX + 12, clY + 38);
+
+    const enW = 94;
+    const enH = 26;
+    const enX = contentX + contentW - enW - 10;
+    const enY = clY + 15;
+    const isEnHov = hoveredButtonId === 'res_allow_cleanup';
+    ctx.beginPath();
+    ctx.roundRect(enX, enY, enW, enH, 7);
+    ctx.fillStyle = isEnHov ? '#3b82f6' : 'rgba(37, 99, 235, 0.25)';
+    ctx.strokeStyle = '#3b82f6';
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '600 10px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText('Allow Cleanup', enX + enW / 2, enY + enH / 2 + 0.5);
+    interactiveButtons.push({ id: 'res_allow_cleanup', x: enX, y: enY, w: enW, h: enH });
+    return;
+  }
+
+  if (cleanupConfirmAction) {
+    ctx.beginPath();
+    ctx.roundRect(contentX, clY, contentW, 66, 10);
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '600 11px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#fecaca';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const warnMsg = cleanupConfirmAction === 'trash'
+      ? 'Empty Recycle Bin permanently? This action is irreversible.'
+      : 'Optimize: Empty Trash (irreversible), Temp, %TEMP% & RAM?';
+    ctx.fillText(truncateToWidth(warnMsg, contentW - 20, ctx.font), contentX + 12, clY + 10);
+
+    const bY = clY + 34;
+    const bH = 24;
+    const cancelW = 74;
+    const confirmW = 112;
+    const cancelX = contentX + contentW - cancelW - confirmW - 18;
+    const confirmX = contentX + contentW - confirmW - 10;
+
+    ctx.beginPath();
+    ctx.roundRect(cancelX, bY, cancelW, bH, 6);
+    ctx.fillStyle = hoveredButtonId === 'res_confirm_cancel' ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    ctx.font = '600 10px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#e4e4e7';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Cancel', cancelX + cancelW / 2, bY + bH / 2);
+    interactiveButtons.push({ id: 'res_confirm_cancel', x: cancelX, y: bY, w: cancelW, h: bH });
+
+    ctx.beginPath();
+    ctx.roundRect(confirmX, bY, confirmW, bH, 6);
+    ctx.fillStyle = hoveredButtonId === 'res_confirm_yes' ? '#ef4444' : '#dc2626';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(cleanupConfirmAction === 'trash' ? 'Empty Trash' : 'Confirm Optimize', confirmX + confirmW / 2, bY + bH / 2);
+    interactiveButtons.push({ id: 'res_confirm_yes', x: confirmX, y: bY, w: confirmW, h: bH });
+    return;
+  }
+
+  const btns = [
+    { id: 'res_clean_trash', label: 'Clear Trash', danger: true },
+    { id: 'res_clean_win_temp', label: 'Win Temp', danger: false },
+    { id: 'res_clean_user_temp', label: '%TEMP%', danger: false },
+    { id: 'res_clean_ram', label: 'Clear RAM', danger: false }
+  ];
+  const bGap = 6;
+  const bW = Math.floor((contentW - bGap * 3) / 4);
+  const bH = 26;
+  btns.forEach((b, idx) => {
+    const bx = contentX + idx * (bW + bGap);
+    const isHov = hoveredButtonId === b.id;
+    ctx.beginPath();
+    ctx.roundRect(bx, clY, bW, bH, 7);
+    ctx.fillStyle = isHov ? (b.danger ? 'rgba(239,68,68,0.22)' : 'rgba(255,255,255,0.14)') : 'rgba(255,255,255,0.06)';
+    ctx.strokeStyle = isHov ? (b.danger ? 'rgba(239,68,68,0.5)' : 'rgba(255,255,255,0.22)') : 'rgba(255,255,255,0.10)';
+    ctx.lineWidth = 1;
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '600 10px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = b.danger && isHov ? '#fca5a5' : '#f4f4f5';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(b.label, bx + bW / 2, clY + bH / 2 + 0.5);
+    interactiveButtons.push({ id: b.id, x: bx, y: clY, w: bW, h: bH });
+  });
+
+  const optY = clY + bH + 8;
+  const optH = 28;
+  const optW = 104;
+  const isOptHov = hoveredButtonId === 'res_clean_optimize';
+  ctx.beginPath();
+  ctx.roundRect(contentX, optY, optW, optH, 8);
+  ctx.fillStyle = isOptHov ? '#2563eb' : 'rgba(37, 99, 235, 0.26)';
+  ctx.strokeStyle = '#3b82f6';
+  ctx.lineWidth = 1;
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = '700 10.5px "Segoe UI Variable Text", Inter, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(cleanupBusy ? 'Working...' : 'Optimize', contentX + optW / 2, optY + optH / 2 + 0.5);
+  interactiveButtons.push({ id: 'res_clean_optimize', x: contentX, y: optY, w: optW, h: optH });
+
+  if (cleanupStatusText) {
+    ctx.font = '500 10px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'left';
+    ctx.fillText(truncateToWidth(cleanupStatusText, contentW - optW - 14, ctx.font), contentX + optW + 12, optY + optH / 2 + 0.5);
+  }
+}
+
+// -------------------------------------------------------------
+// Screen Time View (Today's Active Screen Time + Top 5 Apps)
+// -------------------------------------------------------------
+function formatDurationShort(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${s}s`;
+}
+
+function renderScreenTimeView(x, y, w, h) {
+  const topY = y + 38;
+  const contentX = x + 20;
+  const contentW = w - 40;
+  const st = screenTimeData || { totalSeconds: 0, apps: [] };
+
+  ctx.font = '700 14px "Segoe UI Variable Display", Inter, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`Screen Time • ${formatDurationShort(st.totalSeconds)}`, contentX, topY + 10);
+
+  const rstW = 58;
+  const rstH = 22;
+  const rstX = contentX + contentW - rstW;
+  const rstY = topY - 1;
+  const isRstHov = hoveredButtonId === 'st_reset_today';
+  ctx.beginPath();
+  ctx.roundRect(rstX, rstY, rstW, rstH, 6);
+  ctx.fillStyle = isRstHov ? 'rgba(239, 68, 68, 0.24)' : 'rgba(255, 255, 255, 0.06)';
+  ctx.fill();
+  ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
+  ctx.fillStyle = isRstHov ? '#fca5a5' : '#94a3b8';
+  ctx.textAlign = 'center';
+  ctx.fillText('Reset', rstX + rstW / 2, rstY + rstH / 2 + 0.5);
+  interactiveButtons.push({ id: 'st_reset_today', x: rstX, y: rstY, w: rstW, h: rstH });
+
+  const apps = Array.isArray(st.apps) ? st.apps.slice(0, 5) : [];
+  const listY = topY + 30;
+  if (apps.length === 0) {
+    ctx.font = '500 11.5px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#71717a';
+    ctx.textAlign = 'center';
+    ctx.fillText('Tracking active apps today...', contentX + contentW / 2, listY + 56);
+    return;
+  }
+
+  const maxSec = Math.max(1, apps[0].seconds || 1);
+  const colors = ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24', '#f472b6'];
+  const rowH = 26;
+  const rowGap = 4;
+
+  apps.forEach((app, idx) => {
+    const ry = listY + idx * (rowH + rowGap);
+    ctx.font = '600 11px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#f4f4f5';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(truncateToWidth(app.name || 'App', contentW - 72, ctx.font), contentX, ry + 1);
+
+    ctx.font = '600 10.5px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'right';
+    ctx.fillText(formatDurationShort(app.seconds), contentX + contentW, ry + 1);
+
+    const barY = ry + 17;
+    ctx.beginPath();
+    ctx.roundRect(contentX, barY, contentW, 5, 2.5);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.fill();
+    const pctW = Math.max(6, Math.round(contentW * Math.min(1, (app.seconds || 0) / maxSec)));
+    ctx.beginPath();
+    ctx.roundRect(contentX, barY, pctW, 5, 2.5);
+    ctx.fillStyle = colors[idx % colors.length];
+    ctx.fill();
+  });
 }
 
 // -------------------------------------------------------------

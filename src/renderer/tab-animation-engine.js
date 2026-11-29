@@ -17,6 +17,8 @@ const TAB_ORDER = [
   'call',
   'dropzone',
   'clipboard',
+  'resources',
+  'screentime',
   'prompt'
 ];
 
@@ -103,6 +105,8 @@ function getTargetExpandedHeight(view, options = {}) {
     MEDIA_H: 220,
     DROPZONE_H: 260,
     CLIPBOARD_H: 280,
+    RESOURCES_H: 256,
+    SCREENTIME_H: 236,
     PROMPT_H: 220
   };
 
@@ -124,8 +128,18 @@ function getTargetExpandedHeight(view, options = {}) {
   }
   if (view === 'dropzone') return UI.DROPZONE_H;
   if (view === 'clipboard') return UI.CLIPBOARD_H;
+  if (view === 'resources') return UI.RESOURCES_H;
+  if (view === 'screentime') return UI.SCREENTIME_H;
   if (view === 'prompt') return UI.PROMPT_H;
-  if (view === 'notifications') return UI.NOTIF_H;
+  if (view === 'notifications') {
+    if (typeof options.notifCount === 'number') {
+      if (options.notifCount <= 0) return 172;
+      if (options.notifCount === 1) return 136;
+      if (options.notifCount === 2) return 196;
+      return 256;
+    }
+    return UI.NOTIF_H;
+  }
   if (view === 'notification_banner') return 82;
   return UI.HOME_H;
 }

@@ -341,6 +341,79 @@
       border-color: #3b82f6;
     }
 
+    /* Tactile Physics /dial Machined Ruler Scrubber */
+    .dial-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .dial-window {
+      position: relative;
+      width: 196px;
+      height: 44px;
+      background-color: #101014;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px;
+      overflow: hidden;
+      cursor: grab;
+      touch-action: pan-y;
+      -webkit-mask-image: linear-gradient(to right, transparent, black 18%, black 82%, transparent);
+      mask-image: linear-gradient(to right, transparent, black 18%, black 82%, transparent);
+    }
+    .dial-window:active {
+      cursor: grabbing;
+    }
+    .dial-center-needle {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: 50%;
+      width: 2px;
+      background-color: #38bdf8;
+      border-radius: 2px;
+      transform: translateX(-50%);
+      z-index: 4;
+      pointer-events: none;
+    }
+    .dial-track {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      display: flex;
+      align-items: center;
+      will-change: transform, filter;
+    }
+    .dial-tick {
+      width: 12px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .dial-tick-line {
+      width: 1.5px;
+      height: 12px;
+      background-color: #48484e;
+      border-radius: 1px;
+    }
+    .dial-tick.major .dial-tick-line {
+      width: 2px;
+      height: 20px;
+      background-color: #ffffff;
+    }
+    .dial-tick-label {
+      font-family: 'Consolas', 'JetBrains Mono', monospace;
+      font-size: 8.5px;
+      color: #a1a1aa;
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
     .btn-primary:hover {
       background-color: #1d4ed8;
     }
@@ -535,9 +608,10 @@
             <span class="setting-label">Island Background Opacity</span>
             <span class="setting-desc">Island background transparency</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 12px;">
-            <input type="range" id="setting-islandOpacity" min="40" max="100" step="5" value="95" style="width: 140px; accent-color: #2563eb; cursor: pointer;">
-            <span id="opacity-value-badge" style="font-size: 13px; font-weight: 600; color: #ffffff; background: rgba(37,99,235,0.22); border: 1px solid rgba(37,99,235,0.45); padding: 3px 8px; border-radius: 6px; width: 48px; text-align: center; font-variant-numeric: tabular-nums;">95%</span>
+          <div class="dial-wrap">
+            <div class="dial-window" id="dial-opacity-win"><div class="dial-center-needle"></div><div class="dial-track" id="dial-opacity-track"></div></div>
+            <input type="hidden" id="setting-islandOpacity" value="95">
+            <span id="opacity-value-badge" style="font-size: 13px; font-weight: 600; color: #ffffff; background: rgba(37,99,235,0.22); border: 1px solid rgba(37,99,235,0.45); padding: 3px 8px; border-radius: 6px; width: 52px; text-align: center; font-variant-numeric: tabular-nums;">95%</span>
           </div>
         </div>
         <div class="setting-row">
@@ -588,9 +662,10 @@
           <div class="setting-info">
             <span class="setting-label">Opening & Closing Speed</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 12px;">
-            <input type="range" id="setting-animationSpeed" min="0.4" max="2.5" step="0.1" value="1.0" style="width: 140px; accent-color: #2563eb; cursor: pointer;">
-            <span id="speed-value-badge" style="font-size: 13px; font-weight: 600; color: #ffffff; background: rgba(37,99,235,0.22); border: 1px solid rgba(37,99,235,0.45); padding: 3px 8px; border-radius: 6px; width: 44px; text-align: center; font-variant-numeric: tabular-nums;">1.0x</span>
+          <div class="dial-wrap">
+            <div class="dial-window" id="dial-speed-win"><div class="dial-center-needle"></div><div class="dial-track" id="dial-speed-track"></div></div>
+            <input type="hidden" id="setting-animationSpeed" value="0.6">
+            <span id="speed-value-badge" style="font-size: 13px; font-weight: 600; color: #ffffff; background: rgba(37,99,235,0.22); border: 1px solid rgba(37,99,235,0.45); padding: 3px 8px; border-radius: 6px; width: 48px; text-align: center; font-variant-numeric: tabular-nums;">0.6x</span>
           </div>
         </div>
         <div class="setting-row" style="border-top: 1px solid rgba(255, 255, 255, 0.05); padding-top: 12px;">
@@ -719,9 +794,10 @@
           <div class="setting-info">
             <span class="setting-label">Volume</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 12px;">
-            <input type="range" id="setting-soundVolume" min="5" max="100" step="5" value="70" style="width: 140px; accent-color: #2563eb; cursor: pointer;">
-            <span id="sound-volume-badge" style="font-size: 13px; font-weight: 600; color: #ffffff; background: rgba(37,99,235,0.22); border: 1px solid rgba(37,99,235,0.45); padding: 3px 8px; border-radius: 6px; width: 48px; text-align: center; font-variant-numeric: tabular-nums;">70%</span>
+          <div class="dial-wrap">
+            <div class="dial-window" id="dial-volume-win"><div class="dial-center-needle"></div><div class="dial-track" id="dial-volume-track"></div></div>
+            <input type="hidden" id="setting-soundVolume" value="70">
+            <span id="sound-volume-badge" style="font-size: 13px; font-weight: 600; color: #ffffff; background: rgba(37,99,235,0.22); border: 1px solid rgba(37,99,235,0.45); padding: 3px 8px; border-radius: 6px; width: 52px; text-align: center; font-variant-numeric: tabular-nums;">70%</span>
             <button class="btn" id="btn-test-sound" type="button" style="padding: 4px 10px; font-size: 12px; font-weight: 600;">Test</button>
           </div>
         </div>
@@ -763,6 +839,26 @@
             <span class="slider"></span>
           </label>
         </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">Always Show CPU % Beside Clock</span>
+            <span class="setting-desc">Display a compact CPU chip icon and live percentage in the resting bar</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setting-alwaysShowResources">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">Allow System Cleanup Tools</span>
+            <span class="setting-desc">Enable Recycle Bin, Windows Temp, %TEMP%, and RAM trim inside the Resources tab</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setting-allowSystemCleanup">
+            <span class="slider"></span>
+          </label>
+        </div>
       </div>
     </div>
 
@@ -796,6 +892,16 @@
           </div>
           <label class="switch">
             <input type="checkbox" id="setting-liveLyrics">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">New Song Popup Banner</span>
+            <span class="setting-desc">Show the vertical album art card when a new track starts (hover to hide)</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setting-songAnnouncementPopup">
             <span class="slider"></span>
           </label>
         </div>
@@ -972,11 +1078,12 @@
         updateDisplayModeButtons(cfg.displayMode || 'island');
 
         // Animation Speed
-        const curSpeed = typeof cfg.animationSpeed === 'number' ? cfg.animationSpeed : 1.0;
+        const curSpeed = typeof cfg.animationSpeed === 'number' ? cfg.animationSpeed : 0.6;
         const speedSlider = document.getElementById('setting-animationSpeed');
         const speedBadge = document.getElementById('speed-value-badge');
         if (speedSlider) speedSlider.value = curSpeed.toFixed(1);
         if (speedBadge) speedBadge.textContent = curSpeed.toFixed(1) + 'x';
+        if (window.__dwSpeedDial) window.__dwSpeedDial.setValue(Math.round(curSpeed * 10));
         updateSpeedPresetButtons(curSpeed);
 
         const curOpacityPct = Math.round(((cfg.islandOpacity !== undefined ? cfg.islandOpacity : 0.95)) * 100);
@@ -984,6 +1091,7 @@
         const opacityBadge = document.getElementById('opacity-value-badge');
         if (opacitySlider) opacitySlider.value = curOpacityPct;
         if (opacityBadge) opacityBadge.textContent = curOpacityPct + '%';
+        if (window.__dwOpacityDial) window.__dwOpacityDial.setValue(curOpacityPct);
         const elLiquidGlass = document.getElementById('setting-liquidGlass');
         if (elLiquidGlass) elLiquidGlass.checked = !!cfg.liquidGlass;
         const elLiteMode = document.getElementById('setting-liteMode');
@@ -1013,6 +1121,12 @@
         if (elLyrics) elLyrics.checked = cfg.dynamicLyrics !== false;
         const elLiveLyrics = document.getElementById('setting-liveLyrics');
         if (elLiveLyrics) elLiveLyrics.checked = cfg.liveLyrics !== false;
+        const elSongPopup = document.getElementById('setting-songAnnouncementPopup');
+        if (elSongPopup) elSongPopup.checked = cfg.songAnnouncementPopup !== false;
+        const elAlwaysRes = document.getElementById('setting-alwaysShowResources');
+        if (elAlwaysRes) elAlwaysRes.checked = !!cfg.alwaysShowResources;
+        const elAllowClean = document.getElementById('setting-allowSystemCleanup');
+        if (elAllowClean) elAllowClean.checked = !!cfg.allowSystemCleanup;
 
         // Sound Effects
         const isSoundEnabled = cfg.soundEffects !== false;
@@ -1021,7 +1135,8 @@
         const curSoundPct = Math.round(curSoundVol * 100);
         if (soundVolEl) soundVolEl.value = curSoundPct;
         if (soundVolBadgeEl) soundVolBadgeEl.textContent = curSoundPct + '%';
-        const curPreset = cfg.soundPreset || 'modern';
+        if (window.__dwVolumeDial) window.__dwVolumeDial.setValue(curSoundPct);
+        const curPreset = cfg.soundPreset || 'soft';
         updateSoundPresetButtons(curPreset);
         if (typeof soundFX !== 'undefined') {
           soundFX.setEnabled(isSoundEnabled);
@@ -1117,6 +1232,9 @@
     bindSettingChange('setting-showSeconds', 'showSeconds');
     bindSettingChange('setting-dynamicLyrics', 'dynamicLyrics');
     bindSettingChange('setting-liveLyrics', 'liveLyrics');
+    bindSettingChange('setting-songAnnouncementPopup', 'songAnnouncementPopup');
+    bindSettingChange('setting-alwaysShowResources', 'alwaysShowResources');
+    bindSettingChange('setting-allowSystemCleanup', 'allowSystemCleanup');
     bindSettingChange('setting-userName', 'userName');
     const btnSaveUser = document.getElementById('btn-save-userName');
     const inputUser = document.getElementById('setting-userName');
@@ -1225,6 +1343,204 @@
       }
     });
 
+    // Tactile Physics /dial Machined Ruler Engine (1:1 drag, 0.92 inertia, rubber-band, velocity blur, WebAudio micro-ticks)
+    function createTactileDial({ windowEl, trackEl, min, max, initial, majorStep = 10, tickWidth = 12, formatLabel = v => String(v), onChange = () => {} }) {
+      if (!windowEl || !trackEl) return null;
+      let audioCtx = null;
+      function playTick(val) {
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          if (!audioCtx) audioCtx = new AC();
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(950 + (val - min) * 4, audioCtx.currentTime);
+          gain.gain.setValueAtTime(0.035, audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.018);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start();
+          osc.stop(audioCtx.currentTime + 0.02);
+        } catch (e) {}
+      }
+
+      trackEl.innerHTML = '';
+      for (let i = min; i <= max; i++) {
+        const tick = document.createElement('div');
+        const isMajor = (i % majorStep === 0);
+        tick.className = 'dial-tick' + (isMajor ? ' major' : '');
+        const line = document.createElement('div');
+        line.className = 'dial-tick-line';
+        tick.appendChild(line);
+        if (isMajor) {
+          const lbl = document.createElement('span');
+          lbl.className = 'dial-tick-label';
+          lbl.textContent = formatLabel(i);
+          tick.appendChild(lbl);
+        }
+        trackEl.appendChild(tick);
+      }
+
+      const minOffset = -(max - min) * tickWidth;
+      const maxOffset = 0;
+      let currentOffset = -(initial - min) * tickWidth;
+      let lastIntegerTick = initial;
+      let isDragging = false;
+      let startX = 0;
+      let startOffset = 0;
+      let lastX = 0;
+      let velocity = 0;
+      let rafId = null;
+
+      function applyRubberBand(overshoot, maxDrag = 90) {
+        const sign = Math.sign(overshoot);
+        const abs = Math.abs(overshoot);
+        return sign * ((abs * maxDrag) / (abs + maxDrag));
+      }
+
+      function renderPos(offsetPx, vel = 0, silent = false) {
+        let displayOffset = offsetPx;
+        if (offsetPx > maxOffset) displayOffset = maxOffset + applyRubberBand(offsetPx - maxOffset);
+        else if (offsetPx < minOffset) displayOffset = minOffset + applyRubberBand(offsetPx - minOffset);
+
+        const tx = displayOffset - tickWidth / 2;
+        const blurPx = Math.min(3, Math.abs(vel) * 0.12).toFixed(2);
+        trackEl.style.transform = `translate3d(${tx}px, 0, 0)`;
+        trackEl.style.filter = Number(blurPx) > 0.15 ? `blur(${blurPx}px)` : 'none';
+
+        const rawIdx = Math.max(0, Math.min(max - min, Math.round(-displayOffset / tickWidth)));
+        const val = min + rawIdx;
+        if (val !== lastIntegerTick) {
+          lastIntegerTick = val;
+          if (!silent) {
+            playTick(val);
+            onChange(val);
+          }
+        }
+      }
+
+      function snapToNearest() {
+        const clamped = Math.max(minOffset, Math.min(maxOffset, currentOffset));
+        const idx = Math.round(-clamped / tickWidth);
+        currentOffset = -idx * tickWidth;
+        trackEl.style.transition = 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)';
+        trackEl.style.filter = 'none';
+        renderPos(currentOffset, 0, false);
+        setTimeout(() => { trackEl.style.transition = 'none'; }, 190);
+      }
+
+      function runInertia() {
+        if (Math.abs(velocity) <= 0.45) {
+          rafId = null;
+          snapToNearest();
+          return;
+        }
+        currentOffset += velocity;
+        if (currentOffset > maxOffset || currentOffset < minOffset) velocity *= 0.6;
+        else velocity *= 0.92;
+        renderPos(currentOffset, velocity, false);
+        rafId = requestAnimationFrame(runInertia);
+      }
+
+      windowEl.addEventListener('pointerdown', (e) => {
+        if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+        isDragging = true;
+        startX = e.clientX;
+        lastX = e.clientX;
+        startOffset = currentOffset;
+        velocity = 0;
+        trackEl.style.transition = 'none';
+        windowEl.setPointerCapture(e.pointerId);
+      });
+
+      windowEl.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        const dx = e.clientX - startX;
+        velocity = e.clientX - lastX;
+        lastX = e.clientX;
+        currentOffset = startOffset + dx;
+        renderPos(currentOffset, velocity, false);
+      });
+
+      const endDrag = () => {
+        if (!isDragging) return;
+        isDragging = false;
+        if (Math.abs(velocity) > 1.5) {
+          rafId = requestAnimationFrame(runInertia);
+        } else {
+          snapToNearest();
+        }
+      };
+      windowEl.addEventListener('pointerup', endDrag);
+      windowEl.addEventListener('pointercancel', endDrag);
+
+      renderPos(currentOffset, 0, true);
+      return {
+        setValue(v) {
+          const clamped = Math.max(min, Math.min(max, Math.round(v)));
+          currentOffset = -(clamped - min) * tickWidth;
+          lastIntegerTick = clamped;
+          trackEl.style.transition = 'none';
+          renderPos(currentOffset, 0, true);
+        }
+      };
+    }
+
+    window.__dwOpacityDial = createTactileDial({
+      windowEl: document.getElementById('dial-opacity-win'),
+      trackEl: document.getElementById('dial-opacity-track'),
+      min: 40,
+      max: 100,
+      initial: 95,
+      majorStep: 10,
+      onChange: (pct) => {
+        const b = document.getElementById('opacity-value-badge');
+        const h = document.getElementById('setting-islandOpacity');
+        if (b) b.textContent = pct + '%';
+        if (h) h.value = pct;
+        ipcRenderer.invoke('save-app-settings', { islandOpacity: pct / 100 });
+      }
+    });
+
+    window.__dwSpeedDial = createTactileDial({
+      windowEl: document.getElementById('dial-speed-win'),
+      trackEl: document.getElementById('dial-speed-track'),
+      min: 4,
+      max: 25,
+      initial: 6,
+      majorStep: 5,
+      formatLabel: (v) => (v / 10).toFixed(1),
+      onChange: (v10) => {
+        const sp = Number((v10 / 10).toFixed(1));
+        const b = document.getElementById('speed-value-badge');
+        const h = document.getElementById('setting-animationSpeed');
+        if (b) b.textContent = sp.toFixed(1) + 'x';
+        if (h) h.value = sp.toFixed(1);
+        if (typeof updateSpeedPresetButtons === 'function') updateSpeedPresetButtons(sp);
+        ipcRenderer.invoke('save-app-settings', { animationSpeed: sp });
+      }
+    });
+
+    window.__dwVolumeDial = createTactileDial({
+      windowEl: document.getElementById('dial-volume-win'),
+      trackEl: document.getElementById('dial-volume-track'),
+      min: 5,
+      max: 100,
+      initial: 70,
+      majorStep: 10,
+      onChange: (pct) => {
+        const vol = pct / 100;
+        const b = document.getElementById('sound-volume-badge');
+        const h = document.getElementById('setting-soundVolume');
+        if (b) b.textContent = pct + '%';
+        if (h) h.value = pct;
+        if (typeof soundFX !== 'undefined') soundFX.setVolume(vol);
+        ipcRenderer.invoke('save-app-settings', { soundVolume: vol });
+      }
+    });
+
     // Typography & Font Configuration Controls
     const TAB_META = [
       { id: 'home', label: 'Home', locked: true },
@@ -1236,6 +1552,8 @@
       { id: 'agent', label: 'AI Monitor', locked: false },
       { id: 'dropzone', label: 'Drop Shelf', locked: false },
       { id: 'clipboard', label: 'Clipboard', locked: false },
+      { id: 'resources', label: 'System Resources', locked: false },
+      { id: 'screentime', label: 'Screen Time', locked: false },
       { id: 'settings', label: 'Settings', locked: true }
     ];
     let currentTabPos = 'top';

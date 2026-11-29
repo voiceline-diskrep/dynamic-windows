@@ -8,6 +8,7 @@ mod drop_zone;
 mod hooks_server;
 mod media;
 mod notifications;
+mod sys_monitor;
 mod sys_win;
 mod updater;
 mod user_data;
@@ -21,6 +22,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use hooks_server::{start_hooks_server, AgentHooksHandle, HookEvent};
 use media::MediaController;
 use notifications::NotificationMonitor;
+use sys_monitor::{BluetoothMonitor, ScreenTimeMonitor, SystemResourceMonitor};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::path::Path;
@@ -165,6 +167,9 @@ enum UserEvent {
     CallChanged,
     NotificationsPollResult(Vec<Value>, bool),
     BatteryChanged(sys_win::BatteryStatus),
+    ResourcesUpdated(Value),
+    BluetoothConnected(Value),
+    ScreenTimeUpdated(Value),
     ClipboardChanged(Value),
     DragOver(f64, f64),
     DragLeave,
@@ -249,6 +254,9 @@ struct AppState {
     clipboard_history: Arc<Mutex<Vec<ClipboardItem>>>,
     last_clip_text: Arc<Mutex<String>>,
     battery: Arc<Mutex<sys_win::BatteryStatus>>,
+    resources: Arc<Mutex<SystemResourceMonitor>>,
+    screentime: Arc<Mutex<ScreenTimeMonitor>>,
+    resources_view_active: Arc<AtomicBool>,
 
     game_mode_enabled: Arc<AtomicBool>,
     is_fullscreen: Arc<AtomicBool>,
@@ -506,7 +514,7 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
         let cfg = state.config.lock().unwrap();
         (
             cfg.get_str("displayMode", "island"),
-            cfg.get_f64("animationSpeed", 1.0),
+            cfg.get_f64("animationSpeed", 0.6),
             cfg.get_bool("dynamicLyrics", true),
             cfg.get_bool("liveLyrics", true),
             cfg.get_bool("albumColorGradient", true),
@@ -516,7 +524,7 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
             cfg.get_bool("reducedMotion", false),
             cfg.get_bool("soundEffects", true),
             cfg.get_f64("soundVolume", 0.7),
-            cfg.get_str("soundPreset", "modern"),
+            cfg.get_str("soundPreset", "soft"),
             cfg.get_str("fontFamily", "Segoe UI Variable Text"),
             cfg.get_str("userName", ""),
             cfg.get_bool("clock24h", false),
@@ -542,6 +550,17 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
         send(
             "fps-limit-changed",
             json!({ "fpsLimit": cfg.get("fpsLimit").and_then(|v| v.as_u64()).unwrap_or(0) }),
+        );
+        send(
+            "song-popup-config-changed",
+            json!({ "enabled": cfg.get_bool("songAnnouncementPopup", true) }),
+        );
+        send(
+            "resources-config-changed",
+            json!({
+                "alwaysShowResources": cfg.get_bool("alwaysShowResources", false),
+                "allowSystemCleanup": cfg.get_bool("allowSystemCleanup", false)
+            }),
         );
         send(
             "tab-bar-config-changed",
@@ -752,6 +771,19 @@ fn handle_ipc_message(
                 if let Some(fps) = patch.get("fpsLimit").and_then(|v| v.as_u64()) {
                     bcast("fps-limit-changed", json!({ "fpsLimit": fps }));
                 }
+                if let Some(sp) = patch.get("songAnnouncementPopup").and_then(|v| v.as_bool()) {
+                    bcast("song-popup-config-changed", json!({ "enabled": sp }));
+                }
+                if patch.contains_key("alwaysShowResources") || patch.contains_key("allowSystemCleanup") {
+                    let cfg = state.config.lock().unwrap();
+                    bcast(
+                        "resources-config-changed",
+                        json!({
+                            "alwaysShowResources": cfg.get_bool("alwaysShowResources", false),
+                            "allowSystemCleanup": cfg.get_bool("allowSystemCleanup", false)
+                        }),
+                    );
+                }
                 if let Some(arr) = patch.get("aiProviders").and_then(|v| v.as_array()) {
                     let list: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
                     if let Ok(mut ag) = state.antigravity.lock() {
@@ -800,6 +832,40 @@ fn handle_ipc_message(
                         payload: json!({ "dataUrl": data_url }),
                     });
                 });
+            }
+            "get-system-resources" => {
+                let snap = state.resources.lock().unwrap().latest.to_json();
+                reply(snap);
+            }
+            "get-screentime" => {
+                let st = state.screentime.lock().unwrap().to_json();
+                reply(st);
+            }
+            "reset-screentime" => {
+                let st = {
+                    let mut g = state.screentime.lock().unwrap();
+                    g.reset();
+                    g.to_json()
+                };
+                reply(st);
+            }
+            "run-system-cleanup" => {
+                let allowed = state.config.lock().unwrap().get_bool("allowSystemCleanup", false);
+                if !allowed {
+                    reply(json!({ "ok": false, "summary": "Cleanup disabled in Settings" }));
+                } else {
+                    let action = arg0.as_str().unwrap_or("").to_string();
+                    let p = proxy.clone();
+                    thread::spawn(move || {
+                        let res = sys_monitor::run_cleanup_action(&action);
+                        let _ = p.send_event(UserEvent::ResolveInvoke {
+                            target: from,
+                            id: req_id,
+                            ok: true,
+                            payload: res,
+                        });
+                    });
+                }
             }
             "check-github-update" => {
                 let (owner, repo) = {
@@ -1078,6 +1144,12 @@ fn handle_ipc_message(
         }
         "trigger-first-time-onboarding" => {
             let _ = proxy.send_event(UserEvent::TriggerOnboarding);
+        }
+        "set-active-view" => {
+            let v = arg0.as_str().unwrap_or("");
+            state
+                .resources_view_active
+                .store(v == "resources", Ordering::SeqCst);
         }
         "window-bounds-update" | "island-hover-start" | "island-hover-end" => {}
         "focus-antigravity" => {
@@ -1647,6 +1719,9 @@ fn main() {
     let clipboard_history = Arc::new(Mutex::new(Vec::<ClipboardItem>::new()));
     let last_clip_text = Arc::new(Mutex::new(String::new()));
     let battery = Arc::new(Mutex::new(sys_win::get_battery_status()));
+    let resources = Arc::new(Mutex::new(SystemResourceMonitor::new()));
+    let screentime = Arc::new(Mutex::new(ScreenTimeMonitor::new(config::data_dir())));
+    let resources_view_active = Arc::new(AtomicBool::new(false));
 
     let game_mode_enabled = Arc::new(AtomicBool::new(initial_game_mode));
     let is_fullscreen = Arc::new(AtomicBool::new(false));
@@ -1934,6 +2009,10 @@ fn main() {
         let c = calls.clone();
         let n = notifications.clone();
         let batt_ref = battery.clone();
+        let res_ref = resources.clone();
+        let st_ref = screentime.clone();
+        let res_view_ref = resources_view_active.clone();
+        let cfg_ref = config.clone();
         let hist_ref = clipboard_history.clone();
         let last_ref = last_clip_text.clone();
         let gm = game_mode_enabled.clone();
@@ -1956,6 +2035,10 @@ fn main() {
             let mut last_clip = Instant::now();
             let mut last_notif = Instant::now() - Duration::from_secs(10);
             let mut last_batt = Instant::now();
+            let mut last_res = Instant::now() - Duration::from_secs(5);
+            let mut last_bt = Instant::now() - Duration::from_secs(10);
+            let mut last_st = Instant::now();
+            let mut bt_mon = BluetoothMonitor::new();
             let mut initial_trim_done = false;
 
             while !stop.load(Ordering::SeqCst) {
@@ -2110,6 +2193,43 @@ fn main() {
                     sys_win::trim_process_tree_memory();
                 }
 
+                // System Resources poll (every 2s when Resources tab is open or Always Show is enabled)
+                if now.duration_since(last_res) >= Duration::from_secs(2) {
+                    last_res = now;
+                    let view_open = res_view_ref.load(Ordering::SeqCst);
+                    let always_show = cfg_ref
+                        .lock()
+                        .map(|c| c.get_bool("alwaysShowResources", false))
+                        .unwrap_or(false);
+                    if (view_open || always_show) && !(gm.load(Ordering::SeqCst) && full.load(Ordering::SeqCst)) {
+                        let snap = res_ref.lock().unwrap().poll(view_open).to_json();
+                        let _ = p.send_event(UserEvent::ResourcesUpdated(snap));
+                    }
+                }
+
+                // Screen Time tick (every 2s, lightweight GetForegroundWindow)
+                if now.duration_since(last_st) >= Duration::from_secs(2) {
+                    let elapsed = now.duration_since(last_st).as_secs().max(1);
+                    last_st = now;
+                    let st_json = {
+                        let mut g = st_ref.lock().unwrap();
+                        g.tick(elapsed);
+                        g.to_json()
+                    };
+                    let _ = p.send_event(UserEvent::ScreenTimeUpdated(st_json));
+                }
+
+                // Bluetooth newly-connected device + battery poll (every 6s)
+                if now.duration_since(last_bt) >= Duration::from_secs(6) {
+                    last_bt = now;
+                    if !(gm.load(Ordering::SeqCst) && full.load(Ordering::SeqCst)) {
+                        let newly = bt_mon.poll_newly_connected();
+                        for dev in newly {
+                            let _ = p.send_event(UserEvent::BluetoothConnected(dev));
+                        }
+                    }
+                }
+
                 thread::sleep(Duration::from_millis(500));
             }
         });
@@ -2142,6 +2262,9 @@ fn main() {
         clipboard_history,
         last_clip_text,
         battery,
+        resources,
+        screentime,
+        resources_view_active,
         game_mode_enabled,
         is_fullscreen,
         game_mode_ipc_hidden,
@@ -2344,6 +2467,15 @@ fn main() {
                         let list = state.notifications.lock().unwrap().get_notifications();
                         dispatch_to_webview(&island_webview, "notifications-updated", &list);
                     }
+                }
+                UserEvent::ResourcesUpdated(payload) => {
+                    dispatch_to_webview(&island_webview, "system-resources-updated", &payload);
+                }
+                UserEvent::BluetoothConnected(payload) => {
+                    dispatch_to_webview(&island_webview, "bluetooth-connected", &payload);
+                }
+                UserEvent::ScreenTimeUpdated(payload) => {
+                    dispatch_to_webview(&island_webview, "screentime-updated", &payload);
                 }
                 UserEvent::BatteryChanged(batt) => {
                     let payload = batt.to_json();

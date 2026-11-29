@@ -1054,6 +1054,7 @@
           <span class="ob-dot"></span>
           <span class="ob-dot"></span>
           <span class="ob-dot"></span>
+          <span class="ob-dot"></span>
         </div>
 
         <!-- Step 1: How it works & what to include -->
@@ -1100,8 +1101,8 @@
             </div>
           </div>
           <div class="ob-preset-row" id="ob-speed-row">
-            <button type="button" class="ob-preset-btn" data-speed="0.6">0.6x<span class="ob-preset-sub">Slow</span></button>
-            <button type="button" class="ob-preset-btn active" data-speed="1.0">1.0x<span class="ob-preset-sub">Standard</span></button>
+            <button type="button" class="ob-preset-btn active" data-speed="0.6">0.6x<span class="ob-preset-sub">Default</span></button>
+            <button type="button" class="ob-preset-btn" data-speed="1.0">1.0x<span class="ob-preset-sub">Standard</span></button>
             <button type="button" class="ob-preset-btn" data-speed="1.5">1.5x<span class="ob-preset-sub">Fast</span></button>
             <button type="button" class="ob-preset-btn" data-speed="2.2">2.2x<span class="ob-preset-sub">Snappy</span></button>
           </div>
@@ -1120,8 +1121,29 @@
           </div>
         </div>
 
-        <!-- Step 5: AI Assistants (Stacked: Antigravity -> Claude Code -> Codex + Skip) -->
+        <!-- Step 5: New Song Popup Banner Preference + Visual Preview -->
         <div class="ob-step" data-step="4">
+          <div class="ob-title">New Song Popup Banner</div>
+          <div class="ob-sub">Show a compact album card whenever a new track starts? Hovering it hides it immediately.</div>
+          <div style="display:flex;justify-content:center;margin-bottom:14px;">
+            <div style="width:154px;padding:10px;border-radius:16px;background:rgba(22,22,28,0.92);border:1px solid rgba(255,255,255,0.14);box-shadow:0 12px 28px rgba(0,0,0,0.55);text-align:center;">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:8.5px;color:#94a3b8;margin-bottom:8px;">
+                <span>3:31 PM</span><span style="color:#ec4899;">♫ Playing</span>
+              </div>
+              <div style="width:74px;height:74px;margin:0 auto 8px auto;border-radius:10px;background:linear-gradient(135deg,#ec4899,#6366f1);display:flex;align-items:center;justify-content:center;font-size:22px;color:#fff;">♫</div>
+              <div style="font-size:11px;font-weight:700;color:#fff;">LEGACY</div>
+              <div style="font-size:9px;color:#94a3b8;margin-bottom:6px;">PIXY</div>
+              <div style="height:3px;border-radius:2px;background:rgba(255,255,255,0.12);overflow:hidden;"><div style="width:38%;height:100%;background:#ec4899;"></div></div>
+            </div>
+          </div>
+          <div class="ob-preset-row" id="ob-song-popup-row">
+            <button type="button" class="ob-preset-btn active" data-song-popup="true">Show Popup<span class="ob-preset-sub">On new song</span></button>
+            <button type="button" class="ob-preset-btn" data-song-popup="false">Keep Off<span class="ob-preset-sub">Quiet bar only</span></button>
+          </div>
+        </div>
+
+        <!-- Step 6: AI Assistants (Stacked: Antigravity -> Claude Code -> Codex + Skip) -->
+        <div class="ob-step" data-step="5">
           <div class="ob-title">AI Coding Assistants</div>
           <div class="ob-sub">Select the AI tools you use so Dynamic Windows can track live progress.</div>
           <div class="ob-ai-stack">
@@ -1153,8 +1175,8 @@
           <button type="button" class="ob-skip-ai" id="ob-skip-ai-btn">I don't use AI / I'll do it later</button>
         </div>
 
-        <!-- Step 6: Welcome Motion Graphic Finale -->
-        <div class="ob-step" data-step="5">
+        <!-- Step 7: Welcome Motion Graphic Finale -->
+        <div class="ob-step" data-step="6">
           <div class="ob-welcome-stage">
             <div class="ob-rings">
               <div class="ob-ring"></div>
@@ -1199,8 +1221,9 @@
       const welcomeSub = document.getElementById('ob-welcome-sub');
 
       let stepIdx = 0;
-      let chosenSpeed = 1.0;
+      let chosenSpeed = 0.6;
       let chosenFps = 0;
+      let chosenSongPopup = true;
       let chosenAi = new Set(['antigravity', 'claude', 'codex']);
       let skippedAi = false;
       let miniPreviewTimer = null;
@@ -1224,7 +1247,7 @@
         } else {
           stopMiniPreviewLoop();
         }
-        if (stepIdx === 5) {
+        if (stepIdx === 6) {
           const nm = (nameInput && nameInput.value || '').trim();
           welcomeHeading.textContent = nm ? ('Welcome, ' + nm) : 'Welcome to Dynamic Windows';
           welcomeSub.textContent = 'You are ready to use Dynamic Windows. Click OK to dock it to the top of your screen.';
@@ -1290,6 +1313,13 @@
         });
       });
 
+      document.querySelectorAll('#ob-song-popup-row .ob-preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          chosenSongPopup = btn.dataset.songPopup === 'true';
+          document.querySelectorAll('#ob-song-popup-row .ob-preset-btn').forEach(b => b.classList.toggle('active', b === btn));
+        });
+      });
+
       document.querySelectorAll('.ob-ai-card').forEach(cardEl => {
         cardEl.addEventListener('click', () => {
           skippedAi = false;
@@ -1309,7 +1339,7 @@
           skippedAi = true;
           chosenAi.clear();
           document.querySelectorAll('.ob-ai-card').forEach(c => c.classList.remove('selected'));
-          stepIdx = 5;
+          stepIdx = 6;
           updateStepUI();
         });
       }
@@ -1351,6 +1381,7 @@
             userName: userNameVal,
             animationSpeed: chosenSpeed,
             fpsLimit: chosenFps,
+            songAnnouncementPopup: chosenSongPopup,
             aiProviders: aiList,
             antigravityMonitor: useAi,
             tabBarHidden: nextHidden,
