@@ -4921,14 +4921,16 @@ function getTargetHeight(p) {
 // -------------------------------------------------------------
 function buildCapsulePath(c, x, y, w, h, radius, isNotch = false, topFillet = 12) {
   c.beginPath();
-  if (isNotch && y <= 0.1) {
-    const tr = Math.min(topFillet, h * 0.45);
+  if (isNotch && y <= 0.15) {
+    const tr = Math.max(0, Math.min(topFillet, h * 0.45));
     const br = Math.min(radius, Math.max(2, h - tr));
     // 1. Start on the top edge at the outer end of the left ear
     c.moveTo(x - tr, 0);
-    // 2. Concave arc curving smoothly into the left vertical edge:
-    //    Center at (x - tr, tr), angle -PI/2 (top) to 0 (right), clockwise
-    c.arc(x - tr, tr, tr, -Math.PI / 2, 0, false);
+    if (tr > 0.2) {
+      c.arc(x - tr, tr, tr, -Math.PI / 2, 0, false);
+    } else {
+      c.lineTo(x, 0);
+    }
     // 3. Left vertical edge
     c.lineTo(x, h - br);
     // 4. Bottom-left convex rounded corner
@@ -4939,9 +4941,11 @@ function buildCapsulePath(c, x, y, w, h, radius, isNotch = false, topFillet = 12
     c.arcTo(x + w, h, x + w, h - br, br);
     // 7. Right vertical edge
     c.lineTo(x + w, tr);
-    // 8. Concave arc curving smoothly out into the right ear:
-    //    Center at (x + w + tr, tr), angle PI (left) to 1.5*PI (top), clockwise
-    c.arc(x + w + tr, tr, tr, Math.PI, 1.5 * Math.PI, false);
+    if (tr > 0.2) {
+      c.arc(x + w + tr, tr, tr, Math.PI, 1.5 * Math.PI, false);
+    } else {
+      c.lineTo(x + w, 0);
+    }
     // 9. Across the top bezel back to (x - tr, 0)
     c.closePath();
   } else {
@@ -4951,13 +4955,16 @@ function buildCapsulePath(c, x, y, w, h, radius, isNotch = false, topFillet = 12
 
 function drawCapsuleRim(c, x, y, w, h, radius, isNotch = false, topFillet = 12) {
   c.beginPath();
-  if (isNotch && y <= 0.1) {
-    const tr = Math.min(topFillet, h * 0.45);
+  if (isNotch && y <= 0.15) {
+    const tr = Math.max(0, Math.min(topFillet, h * 0.45));
     const br = Math.min(radius, Math.max(2, h - tr));
     // Start at top-left ear
     c.moveTo(x - tr, 0);
-    // Concave arc to left edge
-    c.arc(x - tr, tr, tr, -Math.PI / 2, 0, false);
+    if (tr > 0.2) {
+      c.arc(x - tr, tr, tr, -Math.PI / 2, 0, false);
+    } else {
+      c.lineTo(x, 0);
+    }
     // Left edge
     c.lineTo(x, h - br);
     // Bottom-left corner
@@ -4968,8 +4975,11 @@ function drawCapsuleRim(c, x, y, w, h, radius, isNotch = false, topFillet = 12) 
     c.arcTo(x + w, h, x + w, h - br, br);
     // Right edge
     c.lineTo(x + w, tr);
-    // Concave arc to top-right ear
-    c.arc(x + w + tr, tr, tr, Math.PI, 1.5 * Math.PI, false);
+    if (tr > 0.2) {
+      c.arc(x + w + tr, tr, tr, Math.PI, 1.5 * Math.PI, false);
+    } else {
+      c.lineTo(x + w, 0);
+    }
     // Note: Do NOT stroke across y=0 so it remains completely flush with the physical screen bezel!
   } else {
     c.roundRect(x, y, w, h, radius);
@@ -5378,12 +5388,17 @@ function render() {
 
   const p = Math.max(0, Math.min(1, animProgress));
   const modeT = reducedMotionEnabled ? (displayMode === 'notch' ? 1.0 : 0.0) : Math.max(0, Math.min(1, displayModeMorph));
+  const riseT = Math.min(1, modeT / 0.55);
+  const riseEase = riseT * riseT * (3 - 2 * riseT);
+  const earT = Math.max(0, Math.min(1, (modeT - 0.50) / 0.50));
+  const earEase = earT * earT * (3 - 2 * earT);
+
   const normalW = getTargetWidth(p);
   const normalH = getTargetHeight(p);
-  const isNotch = modeT > 0.96;
-  const normalY = 8 * (1 - modeT); // Smoothly glides between 8px (Island) and 0px (Notch)
+  const isNotch = modeT >= 0.55;
+  const normalY = 8 * (1 - riseEase); // Glides smoothly to y=0 over first 55% of morph
   const normalRadius = UI.COMPACT_RADIUS + (UI.EXPANDED_RADIUS - UI.COMPACT_RADIUS) * Math.max(p, songPopupProgress);
-  const normalTopFillet = Math.round((10 + 4 * p) * modeT);
+  const normalTopFillet = (10 + 4 * p) * earEase; // Concave ears grow smoothly from 0 -> 14px over second 50%
 
   const hideT = computeCapsuleHideTransform({
     hideProgress,
@@ -5401,9 +5416,9 @@ function render() {
   const x = (window.innerWidth - w) / 2;
   const y = hideT.y;
   const radius = hideT.bottomRadius;
-  const topFillet = hideT.topFillet;
-  const useBezelLump = isNotch && y <= 0.15;
-  const morphTopRadius = useBezelLump ? 0 : Math.round(hideT.topRadius * (1 - modeT));
+  const topFillet = hideT.topFillet * earEase;
+  const useBezelLump = y <= 0.15 && earEase > 0.01;
+  const morphTopRadius = useBezelLump ? 0 : Math.round(hideT.topRadius * (1 - riseEase));
 
   const traceCapsulePath = () => {
     if (useBezelLump) {
