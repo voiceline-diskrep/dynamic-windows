@@ -1,11 +1,14 @@
 //! Native Windows Toast Notification Monitor via WinRT UserNotificationListener
 //! Zero PowerShell spawning, native UTF-16 -> UTF-8 strings, BiDi & '?' artifact sanitization.
 
+use base64::Engine as _;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
+use windows::Foundation::Size;
+use windows::Storage::Streams::DataReader;
 use windows::UI::Notifications::Management::UserNotificationListener;
 use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds};
 
@@ -58,27 +61,9 @@ pub fn sanitize_notification_text(input: &str) -> String {
     s.trim().to_string()
 }
 
-pub fn get_icon_for_app(app_name: &str) -> &'static str {
-    let name = app_name.to_lowercase();
-    if name.contains("whatsapp") {
-        "💬"
-    } else if name.contains("discord") {
-        "🎮"
-    } else if name.contains("antigravity") {
-        "🤖"
-    } else if name.contains("chrome") || name.contains("edge") || name.contains("browser") {
-        "🌐"
-    } else if name.contains("snip") || name.contains("screen") {
-        "✂️"
-    } else if name.contains("powertoys") {
-        "🛠️"
-    } else if name.contains("spotify") || name.contains("music") {
-        "🎵"
-    } else if name.contains("mail") || name.contains("outlook") {
-        "✉️"
-    } else {
-        "🔔"
-    }
+#[allow(dead_code)]
+pub fn get_icon_for_app(_app_name: &str) -> &'static str {
+    ""
 }
 
 pub struct NotificationMonitor {
@@ -86,6 +71,7 @@ pub struct NotificationMonitor {
     pub paused: bool,
     notifications: Vec<Value>,
     known_ids: HashSet<String>,
+    icon_cache: HashMap<String, String>,
     initialized: bool,
 }
 
@@ -99,6 +85,7 @@ impl NotificationMonitor {
             paused: false,
             notifications: Vec::new(),
             known_ids: HashSet::new(),
+            icon_cache: HashMap::new(),
             initialized: false,
         }
     }
@@ -163,7 +150,7 @@ impl NotificationMonitor {
             crate::sys_win::ensure_windows_toast_suppression_active();
         }
 
-        let raw_items = fetch_winrt_notifications(self.suppress_windows_toasts);
+        let raw_items = fetch_winrt_notifications(self.suppress_windows_toasts, &mut self.icon_cache);
         let mut new_alerts = Vec::new();
         let mut any_new = false;
 
@@ -193,7 +180,8 @@ impl NotificationMonitor {
                     "title": clean_title,
                     "body": clean_body,
                     "timestamp": item.timestamp_ms,
-                    "icon": get_icon_for_app(&app_name),
+                    "icon": "",
+                    "iconDataUrl": item.icon_data_url,
                     "read": !self.initialized
                 });
                 self.notifications.insert(0, notif.clone());
@@ -218,9 +206,52 @@ struct RawToast {
     title: String,
     body: String,
     timestamp_ms: u64,
+    icon_data_url: String,
 }
 
-fn fetch_winrt_notifications(suppress_toasts: bool) -> Vec<RawToast> {
+fn extract_app_logo_data_url(display_info: &windows::ApplicationModel::AppDisplayInfo) -> String {
+    let Ok(stream_ref) = display_info.GetLogo(Size {
+        Width: 32.0,
+        Height: 32.0,
+    }) else {
+        return String::new();
+    };
+    let Ok(op) = stream_ref.OpenReadAsync() else {
+        return String::new();
+    };
+    let Ok(ras) = op.get() else {
+        return String::new();
+    };
+    let size = ras.Size().unwrap_or(0);
+    if size == 0 || size > 128 * 1024 {
+        return String::new();
+    }
+    let Ok(reader) = DataReader::CreateDataReader(&ras) else {
+        return String::new();
+    };
+    let Ok(load_op) = reader.LoadAsync(size as u32) else {
+        return String::new();
+    };
+    let Ok(loaded) = load_op.get() else {
+        return String::new();
+    };
+    let mut buf = vec![0u8; loaded as usize];
+    if reader.ReadBytes(&mut buf).is_err() || buf.is_empty() {
+        return String::new();
+    }
+    let mime = if buf.len() >= 2 && buf[0] == 0xFF && buf[1] == 0xD8 {
+        "image/jpeg"
+    } else {
+        "image/png"
+    };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+    format!("data:{};base64,{}", mime, b64)
+}
+
+fn fetch_winrt_notifications(
+    suppress_toasts: bool,
+    icon_cache: &mut HashMap<String, String>,
+) -> Vec<RawToast> {
     let mut out = Vec::new();
     let Ok(listener) = UserNotificationListener::Current() else {
         return out;
@@ -238,12 +269,29 @@ fn fetch_winrt_notifications(suppress_toasts: bool) -> Vec<RawToast> {
     for i in 0..count {
         let Ok(n) = list.GetAt(i) else { continue };
         let Ok(id) = n.Id() else { continue };
-        let app = n
-            .AppInfo()
-            .and_then(|a| a.DisplayInfo())
-            .and_then(|d| d.DisplayName())
+        let display_info = n.AppInfo().and_then(|a| a.DisplayInfo()).ok();
+        let app = display_info
+            .as_ref()
+            .and_then(|d| d.DisplayName().ok())
             .map(|h| h.to_string_lossy())
             .unwrap_or_default();
+
+        let cache_key = app.trim().to_lowercase();
+        let icon_data_url = if cache_key.is_empty() {
+            String::new()
+        } else if let Some(cached) = icon_cache.get(&cache_key) {
+            cached.clone()
+        } else {
+            let fetched = display_info
+                .as_ref()
+                .map(extract_app_logo_data_url)
+                .unwrap_or_default();
+            if icon_cache.len() >= 16 {
+                icon_cache.clear();
+            }
+            icon_cache.insert(cache_key, fetched.clone());
+            fetched
+        };
 
         let mut texts: Vec<String> = Vec::new();
         if let Ok(notif) = n.Notification() {
@@ -291,6 +339,7 @@ fn fetch_winrt_notifications(suppress_toasts: bool) -> Vec<RawToast> {
             title,
             body,
             timestamp_ms,
+            icon_data_url,
         });
 
         if suppress_toasts {

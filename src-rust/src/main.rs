@@ -178,6 +178,7 @@ enum UserEvent {
     TrayMenu(String),
     Hotkey(u32),
     StartupUpdateAvailable(Value),
+    TrimIdleMemory,
     OpenSettings,
     ExitApp,
 }
@@ -1150,6 +1151,9 @@ fn handle_ipc_message(
             state
                 .resources_view_active
                 .store(v == "resources", Ordering::SeqCst);
+        }
+        "trim-idle-memory" => {
+            let _ = proxy.send_event(UserEvent::TrimIdleMemory);
         }
         "window-bounds-update" | "island-hover-start" | "island-hover-end" => {}
         "focus-antigravity" => {
@@ -2476,6 +2480,12 @@ fn main() {
                 }
                 UserEvent::ScreenTimeUpdated(payload) => {
                     dispatch_to_webview(&island_webview, "screentime-updated", &payload);
+                }
+                UserEvent::TrimIdleMemory => {
+                    let _ = island_webview.set_memory_usage_level(MemoryUsageLevel::Low);
+                    spawn_lean("dw-idle-trim", 128, || {
+                        sys_win::trim_process_tree_memory();
+                    });
                 }
                 UserEvent::BatteryChanged(batt) => {
                     let payload = batt.to_json();

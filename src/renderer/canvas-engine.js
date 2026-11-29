@@ -675,6 +675,159 @@ let displayModeBtnAnim = 0.0; // 0.0 = island, 1.0 = notch
 let displayModeMorph = 0.0;   // 0.0 = island, 1.0 = notch (animates actual capsule geometry)
 let displayModeClickPulse = 0.0; // 1.0 -> 0.0 spring bounce on click
 const resHistory = { cpu: [], ram: [], gpu: [], net: [] };
+const resAnim = { cpu: 0, ram: 0, gpu: 0, net: 0, alwaysShow: 0 };
+const resCardHover = {};
+const resCardFx = {}; // { [act]: { phase: 'progress'|'success', startedAt, durationMs, greenAlpha, ipcDone } }
+let resOptFx = null;
+const notifIconCache = new Map();
+let idleTrimTimer = null;
+let idleTrimmed = false;
+
+function getNotifIconImage(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return null;
+  let img = notifIconCache.get(dataUrl);
+  if (!img) {
+    if (notifIconCache.size >= 16) {
+      const oldest = notifIconCache.keys().next().value;
+      notifIconCache.delete(oldest);
+    }
+    img = new Image();
+    img.onload = () => { requestFrame(); };
+    img.onerror = () => { notifIconCache.delete(dataUrl); };
+    img.src = dataUrl;
+    notifIconCache.set(dataUrl, img);
+  }
+  return (img.complete && img.naturalWidth > 0) ? img : null;
+}
+
+function triggerResourceCardFx(act) {
+  const now = performance.now();
+  if (act === 'optimize') {
+    const acts = ['trash', 'win_temp', 'user_temp', 'ram'];
+    acts.forEach((a, i) => {
+      resCardFx[a] = {
+        phase: 'progress',
+        startedAt: now + i * 95,
+        durationMs: 620,
+        progress: 0,
+        greenAlpha: 0,
+        ipcDone: false
+      };
+    });
+    resOptFx = {
+      phase: 'progress',
+      startedAt: now,
+      durationMs: 920,
+      progress: 0,
+      greenAlpha: 0,
+      ipcDone: false
+    };
+  } else {
+    resCardFx[act] = {
+      phase: 'progress',
+      startedAt: now,
+      durationMs: 640,
+      progress: 0,
+      greenAlpha: 0,
+      ipcDone: false
+    };
+  }
+  requestFrame();
+}
+
+function finishResourceCardFx(act) {
+  if (act === 'optimize') {
+    ['trash', 'win_temp', 'user_temp', 'ram'].forEach((a) => {
+      if (resCardFx[a]) resCardFx[a].ipcDone = true;
+    });
+    if (resOptFx) resOptFx.ipcDone = true;
+  } else if (resCardFx[act]) {
+    resCardFx[act].ipcDone = true;
+  }
+  requestFrame();
+}
+
+function stepResourceAnimations(nowMs, dtSec) {
+  const lerpK = reducedMotionEnabled ? 1.0 : Math.min(1.0, dtSec * 8.5);
+  const res = systemResources || {};
+  resAnim.cpu += ((res.cpu || 0) - resAnim.cpu) * lerpK;
+  resAnim.ram += ((res.ramPct || 0) - resAnim.ram) * lerpK;
+  resAnim.gpu += ((res.gpu || 0) - resAnim.gpu) * lerpK;
+  resAnim.net += ((res.netDownKbps || 0) - resAnim.net) * lerpK;
+  const targetAs = alwaysShowResources ? 1.0 : 0.0;
+  resAnim.alwaysShow += (targetAs - resAnim.alwaysShow) * (reducedMotionEnabled ? 1.0 : Math.min(1.0, dtSec * 14.0));
+  if (Math.abs(targetAs - resAnim.alwaysShow) < 0.005) resAnim.alwaysShow = targetAs;
+
+  const hoverKeys = ['res_metric_0', 'res_metric_1', 'res_metric_2', 'res_metric_3', 'res_clean_trash', 'res_clean_win_temp', 'res_clean_user_temp', 'res_clean_ram', 'res_clean_optimize'];
+  for (const k of hoverKeys) {
+    const target = hoveredButtonId === k ? 1.0 : 0.0;
+    const cur = resCardHover[k] || 0;
+    const next = cur + (target - cur) * (reducedMotionEnabled ? 1.0 : Math.min(1.0, dtSec * 14.0));
+    resCardHover[k] = Math.abs(target - next) < 0.004 ? target : next;
+  }
+
+  const updateFx = (fx) => {
+    if (!fx) return false;
+    if (fx.phase === 'progress') {
+      const elapsed = nowMs - fx.startedAt;
+      if (elapsed < 0) {
+        fx.progress = 0;
+        return true;
+      }
+      const rawT = Math.min(1.0, elapsed / fx.durationMs);
+      // Ease out cubic to 94% until IPC returns, then finish smoothly to 100%
+      const eased = 1 - Math.pow(1 - rawT, 3);
+      fx.progress = fx.ipcDone ? Math.min(1.0, Math.max(fx.progress, eased)) : Math.min(0.92, eased * 0.92);
+      if (fx.ipcDone && rawT >= 1.0) {
+        fx.phase = 'success';
+        fx.progress = 1.0;
+        fx.greenAlpha = 1.0;
+        fx.successAt = nowMs;
+      }
+      return true;
+    }
+    if (fx.phase === 'success') {
+      const elapsed = nowMs - (fx.successAt || nowMs);
+      const fadeDur = 1450;
+      const t = Math.min(1.0, elapsed / fadeDur);
+      fx.greenAlpha = Math.max(0, 1.0 - t * t);
+      if (t >= 1.0) {
+        fx.phase = 'idle';
+        fx.greenAlpha = 0;
+        return false;
+      }
+      return true;
+    }
+    return false;
+  };
+
+  for (const k of Object.keys(resCardFx)) {
+    if (!updateFx(resCardFx[k])) {
+      delete resCardFx[k];
+    }
+  }
+  if (resOptFx && !updateFx(resOptFx)) {
+    resOptFx = null;
+  }
+}
+
+function hasActiveResourceFx() {
+  if (resOptFx && resOptFx.phase !== 'idle') return true;
+  for (const k of Object.keys(resCardFx)) {
+    if (resCardFx[k] && resCardFx[k].phase !== 'idle') return true;
+  }
+  const res = systemResources || {};
+  if (Math.abs((res.cpu || 0) - resAnim.cpu) > 0.15) return true;
+  if (Math.abs((res.ramPct || 0) - resAnim.ram) > 0.15) return true;
+  if (Math.abs((res.gpu || 0) - resAnim.gpu) > 0.15) return true;
+  if (Math.abs((res.netDownKbps || 0) - resAnim.net) > 0.5) return true;
+  if (Math.abs((alwaysShowResources ? 1 : 0) - resAnim.alwaysShow) > 0.01) return true;
+  for (const k of Object.keys(resCardHover)) {
+    const target = hoveredButtonId === k ? 1.0 : 0.0;
+    if (Math.abs(target - (resCardHover[k] || 0)) > 0.01) return true;
+  }
+  return false;
+}
 window.__dwOnboardingActive = false;
 window.dwSetOnboardingActive = function (active) {
   window.__dwOnboardingActive = Boolean(active);
@@ -3493,15 +3646,18 @@ function handleButtonClick(id, data) {
     cleanupConfirmAction = null;
     cleanupBusy = true;
     cleanupStatusText = act === 'trash' ? 'Emptying Recycle Bin...' : 'Optimizing system...';
+    triggerResourceCardFx(act);
     soundFX.play('switch');
     requestFrame();
     ipcRenderer.invoke('run-system-cleanup', act).then(res => {
       cleanupBusy = false;
       cleanupStatusText = (res && res.summary) ? res.summary : 'Done';
+      finishResourceCardFx(act);
       requestFrame();
     }).catch(() => {
       cleanupBusy = false;
       cleanupStatusText = 'Cleanup failed';
+      finishResourceCardFx(act);
       requestFrame();
     });
   } else if (id === 'res_clean_win_temp' || id === 'res_clean_user_temp' || id === 'res_clean_ram') {
@@ -3509,15 +3665,18 @@ function handleButtonClick(id, data) {
       const act = id.replace('res_clean_', '');
       cleanupBusy = true;
       cleanupStatusText = 'Cleaning...';
+      triggerResourceCardFx(act);
       soundFX.play('tap');
       requestFrame();
       ipcRenderer.invoke('run-system-cleanup', act).then(res => {
         cleanupBusy = false;
         cleanupStatusText = (res && res.summary) ? res.summary : 'Done';
+        finishResourceCardFx(act);
         requestFrame();
       }).catch(() => {
         cleanupBusy = false;
         cleanupStatusText = 'Cleanup failed';
+        finishResourceCardFx(act);
         requestFrame();
       });
     }
@@ -4215,6 +4374,7 @@ function computeDynamicActive(s) {
   if (Math.abs((s.targetSongPopupProgress || 0) - (s.songPopupProgress || 0)) > 0.002) return true;
   if (Math.abs((s.wantTint || 0) - (s.tintK || 0)) > 0.004) return true;
   if (s.isModeMorphing) return true;
+  if (s.isResourcesAnimating) return true;
 
   if ((s.animProgress || 0) > 0.15 && (s.isTabTransitioning || s.isNavPillAnimating)) return true;
   if (s.gameModeToastFading) return true;
@@ -4299,6 +4459,8 @@ function getDynamicStateSnapshot(nowMs) {
     dateMs: d.getMilliseconds(),
     hiddenByGameMode: isHiddenByGameMode(),
     isModeMorphing: !reducedMotionEnabled && (Math.abs((displayMode === 'notch' ? 1.0 : 0.0) - displayModeMorph) > 0.003 || displayModeClickPulse > 0.005),
+    isResourcesAnimating: Boolean(currentView === 'resources' && animProgress > 0.15 && (!reducedMotionEnabled || hasActiveResourceFx())),
+    isResourcesHighFps: Boolean(currentView === 'resources' && animProgress > 0.15 && hasActiveResourceFx()),
     targetProgress,
     animProgress,
     targetHide: isShouldBeHidden() ? 1.0 : 0.0,
@@ -4393,6 +4555,9 @@ function animate(now) {
   const dt = rawDt > 0.06 ? (1 / 120) : Math.min(rawDt, 0.05);
   lastTime = now;
   currentDt = dt;
+  if (currentView === 'resources' && animProgress > 0.05) {
+    stepResourceAnimations(now, dt);
+  }
 
   // Clock / Timer / Stopwatch / Focus Real-Time Ticking (uncapped elapsed time)
   if (timerRunning) {
@@ -4573,6 +4738,13 @@ function animate(now) {
   }
 
   const snap = getDynamicStateSnapshot(now);
+  if (animProgress > 0.02 || isHovered) {
+    if (idleTrimTimer) {
+      clearTimeout(idleTrimTimer);
+      idleTrimTimer = null;
+    }
+    idleTrimmed = false;
+  }
   if (computeDynamicActive(snap)) {
     const needsNativeHighFps =
       Math.abs((snap.targetProgress || 0) - (snap.animProgress || 0)) > 0.001 ||
@@ -4582,6 +4754,8 @@ function animate(now) {
       ((snap.animProgress || 0) > 0.05 && Math.abs((snap.targetExpW || 0) - (snap.currentExpandedW || 0)) > 0.5) ||
       Math.abs((snap.targetSongPopupProgress || 0) - (snap.songPopupProgress || 0)) > 0.002 ||
       Math.abs((snap.wantTint || 0) - (snap.tintK || 0)) > 0.004 ||
+      snap.isModeMorphing ||
+      snap.isResourcesHighFps ||
       ((snap.animProgress || 0) > 0.15 && (snap.isTabTransitioning || snap.isNavPillAnimating)) ||
       snap.gameModeToastFading ||
       snap.activeAlarmRinging ||
@@ -4599,8 +4773,8 @@ function animate(now) {
       if (wakeDelay !== null) {
         idleFrameTimeout = setTimeout(requestFrame, wakeDelay);
       }
-    } else if (snap.mediaPlaying || (snap.callInCall && (snap.callRinging || snap.callSpeaking))) {
-      // Passive ambient media/equalizer/lyrics: smooth 30 FPS instead of 144Hz
+    } else if (snap.mediaPlaying || snap.isResourcesAnimating || (snap.callInCall && (snap.callRinging || snap.callSpeaking))) {
+      // Passive ambient media/equalizer/lyrics/resources live pulse: smooth 30 FPS instead of 144Hz
       idleFrameTimeout = setTimeout(requestFrame, 33);
     } else {
       // Passive ambient AI status dot pulse: gentle 12 FPS instead of 144Hz
@@ -4611,6 +4785,17 @@ function animate(now) {
       morphShadowScratch.width = 0;
       morphShadowScratch.height = 0;
       morphShadowScratch = null;
+    }
+    if (animProgress < 0.01 && !idleTrimmed && !idleTrimTimer) {
+      idleTrimTimer = setTimeout(() => {
+        idleTrimTimer = null;
+        if (animProgress < 0.01 && !isHovered) {
+          idleTrimmed = true;
+          if (typeof clearShadowSpriteCache === 'function') clearShadowSpriteCache();
+          if (!liquidGlassEnabled) liquidBackdropImg = null;
+          ipcRenderer.send('trim-idle-memory');
+        }
+      }, 25000);
     }
     const wakeDelay = getNextIdleWakeDelayMs(snap);
     if (wakeDelay !== null) {
@@ -4739,11 +4924,6 @@ function getTargetRestingWidth() {
 
   // Active timer renders in a detached right island, so the main clock pill stays compact
   if (hasMedia) {
-    // ... existing media resting pill width
-  } else if (alwaysShowResources) {
-    mainPillW = Math.max(mainPillW, (batteryState && batteryState.hasBattery) ? 218 : 172);
-  }
-  if (hasMedia) {
     const roll = getPillRollingLyric();
     let textToMeasure = '';
     if (roll && roll.text) {
@@ -4790,8 +4970,13 @@ function getTargetRestingWidth() {
     ctx.font = '600 12px "Segoe UI Variable Display", Inter, sans-serif';
     const timeW = ctx.measureText(timeStr).width;
     ctx.restore();
-    if (batteryState && batteryState.hasBattery) {
+    const hasBatt = Boolean(batteryState && batteryState.hasBattery);
+    if (hasBatt && alwaysShowResources) {
+      mainPillW = Math.max(196, Math.round(timeW + 136));
+    } else if (hasBatt) {
       mainPillW = Math.max(134, Math.round(timeW + 84));
+    } else if (alwaysShowResources) {
+      mainPillW = Math.max(136, Math.round(timeW + 76));
     } else {
       mainPillW = Math.max(66, Math.round(timeW + 26));
     }
@@ -4822,7 +5007,8 @@ function getNotificationBannerWidth() {
     ctx.restore();
     maxTextW = Math.max(appW, titleW, bodyW);
   } catch (e) {}
-  return Math.max(320, Math.min(440, Math.round(maxTextW + 108)));
+  const hasIcon = Boolean(activeNotification.iconDataUrl);
+  return Math.max(hasIcon ? 320 : 280, Math.min(440, Math.round(maxTextW + (hasIcon ? 108 : 68))));
 }
 
 function getHorizontalNavRequiredWidth() {
@@ -6419,7 +6605,7 @@ function renderRestingPill(x, y, w, h, alpha) {
   } else {
     const isRestingHomeHov = hoveredButtonId === 'nav_home' || isHovered;
     if (batteryState && batteryState.hasBattery) {
-      // Laptop: Left side = Circular Battery Indicator (Green >40, Yellow 20-40, Red 0-20), Right side = Tumbler Rolling Clock
+      // Laptop: Left side = Circular Battery Indicator, optional CPU %, Right side = Tumbler Rolling Clock
       const battPadding = 12;
       const battDim = drawBatteryIndicator(ctx, x + battPadding, y + h / 2, batteryState, {
         radius: 4.2,
@@ -6430,8 +6616,34 @@ function renderRestingPill(x, y, w, h, alpha) {
         isHovered: isRestingHomeHov
       });
 
-      const remainingW = w - (battPadding + battDim.width);
-      const clockTargetX = x + battPadding + battDim.width + remainingW / 2;
+      let leftUsed = battPadding + battDim.width;
+      if (alwaysShowResources) {
+        const cpuPct = Math.max(0, Math.min(100, Math.round((systemResources && systemResources.cpu) || 0)));
+        const cpuX = x + leftUsed + 8;
+        const cy = y + h / 2;
+        ctx.save();
+        ctx.strokeStyle = cpuPct > 80 ? '#f87171' : (cpuPct > 50 ? '#fbbf24' : '#38bdf8');
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.roundRect(cpuX, cy - 4.5, 9, 9, 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cpuX + 2.5, cy - 6.5); ctx.lineTo(cpuX + 2.5, cy - 4.5);
+        ctx.moveTo(cpuX + 6.5, cy - 6.5); ctx.lineTo(cpuX + 6.5, cy - 4.5);
+        ctx.moveTo(cpuX + 2.5, cy + 4.5); ctx.lineTo(cpuX + 2.5, cy + 6.5);
+        ctx.moveTo(cpuX + 6.5, cy + 4.5); ctx.lineTo(cpuX + 6.5, cy + 6.5);
+        ctx.stroke();
+        ctx.font = '600 10.5px "Segoe UI Variable Text", Inter, sans-serif';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${cpuPct}%`, cpuX + 12, cy + 0.5);
+        ctx.restore();
+        leftUsed += 48;
+      }
+
+      const remainingW = w - leftUsed;
+      const clockTargetX = x + leftUsed + remainingW / 2;
       drawRollingTime(ctx, 'resting_pill_clock', timeStr, clockTargetX, y + h / 2, {
         font: '600 12px "Segoe UI Variable Display", Inter, sans-serif',
         fillStyle: '#f4f4f5',
@@ -6462,9 +6674,17 @@ function renderRestingPill(x, y, w, h, alpha) {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(`${cpuPct}%`, cpuX + 13, cy + 0.5);
+
+      // Subtle hairline divider between CPU % and clock
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 56, cy - 5);
+      ctx.lineTo(x + 56, cy + 5);
+      ctx.stroke();
       ctx.restore();
 
-      drawRollingTime(ctx, 'resting_pill_clock', timeStr, x + w - 14, cy, {
+      drawRollingTime(ctx, 'resting_pill_clock', timeStr, x + w - 13, cy, {
         font: '600 12px "Segoe UI Variable Display", Inter, sans-serif',
         fillStyle: '#f4f4f5',
         align: 'right',
@@ -9905,18 +10125,29 @@ function renderHomeView(x, y, w, h) {
     const latestNotif = validHomeNotifs[0];
     const appName = latestNotif.app || 'Notification';
     const bodySnippet = latestNotif.title || latestNotif.body || 'New alert';
+    const iconImg = getNotifIconImage(latestNotif.iconDataUrl);
 
-    drawVectorSymbol(ctx, 'bell', notifCardX + 13, notifCardY + 13, 9.5, '#f5b942');
+    if (iconImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(notifCardX + 8, notifCardY + 6, 13, 13, 3);
+      ctx.clip();
+      ctx.drawImage(iconImg, notifCardX + 8, notifCardY + 6, 13, 13);
+      ctx.restore();
+    }
+
+    const nameX = iconImg ? (notifCardX + 25) : (notifCardX + 9);
+    const nameMaxW = iconImg ? (notifCardW - 31) : (notifCardW - 18);
     ctx.font = '600 10px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#e4e4e7';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(truncateToWidth(appName, notifCardW - 28, ctx.font), notifCardX + 23, notifCardY + 13);
+    ctx.fillText(truncateToWidth(appName, nameMaxW, ctx.font), nameX, notifCardY + 13);
 
     // Body text snippet
     ctx.font = '400 9.5px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText(truncateToWidth(bodySnippet, notifCardW - 16, ctx.font), notifCardX + 8, notifCardY + 29);
+    ctx.fillText(truncateToWidth(bodySnippet, notifCardW - 16, ctx.font), notifCardX + 9, notifCardY + 29);
   } else {
     drawVectorSymbol(ctx, 'bell', notifCardX + 14, notifCardY + notifCardH / 2, 9.5, '#64748b');
     ctx.font = '500 10px "Segoe UI Variable Text", Inter, sans-serif';
@@ -11205,32 +11436,55 @@ function drawResBadgeIcon(kind, cx, cy, col) {
   ctx.restore();
 }
 
-function drawSparkline(arr, sx, sy, sw, sh, col) {
+function drawSparkline(arr, sx, sy, sw, sh, col, pulsePhase) {
   const pts = (Array.isArray(arr) && arr.length >= 2) ? arr : [12, 18, 15, 20, 16, 19];
   const minV = 0;
   const maxV = Math.max(15, ...pts);
   ctx.save();
+  let lastX = sx;
+  let lastY = sy + sh;
   ctx.beginPath();
   pts.forEach((v, i) => {
     const px = sx + (i / (pts.length - 1)) * sw;
     const py = sy + sh - ((v - minV) / maxV) * sh;
     if (i === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
+    lastX = px;
+    lastY = py;
   });
   ctx.strokeStyle = col;
   ctx.lineWidth = 1.4;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.stroke();
+
+  // Subtle area fill under sparkline
+  ctx.lineTo(sx + sw, sy + sh);
+  ctx.lineTo(sx, sy + sh);
+  ctx.closePath();
+  const areaGrad = ctx.createLinearGradient(sx, sy, sx, sy + sh);
+  areaGrad.addColorStop(0, colorWithAlpha(col, 0.22));
+  areaGrad.addColorStop(1, colorWithAlpha(col, 0.0));
+  ctx.fillStyle = areaGrad;
+  ctx.fill();
+
+  // Glowing live endpoint dot
+  const r = 1.8 + 0.55 * Math.sin(pulsePhase || 0);
+  ctx.beginPath();
+  ctx.arc(lastX, lastY, r, 0, Math.PI * 2);
+  ctx.fillStyle = col;
+  ctx.fill();
   ctx.restore();
 }
 
 function renderResourcesView(x, y, w, h) {
+  const now = performance.now();
+  const pulse = reducedMotionEnabled ? 0.5 : (0.5 + 0.5 * Math.sin(now * 0.0045));
   const topY = y + 38;
   const contentX = x + 18;
   const contentW = w - 36;
 
-  // Header: Gauge icon badge + System Resources + ● Live pill + [Switch Always Show]
+  // Header: Gauge icon badge + System Resources + pulsing Live pill + [Switch Always Show]
   ctx.beginPath();
   ctx.roundRect(contentX, topY, 22, 22, 6);
   ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
@@ -11252,10 +11506,16 @@ function renderResourcesView(x, y, w, h) {
   const liveH = 18;
   ctx.beginPath();
   ctx.roundRect(liveX, topY + 2, liveW, liveH, 9);
-  ctx.fillStyle = 'rgba(34, 197, 94, 0.14)';
-  ctx.strokeStyle = 'rgba(34, 197, 94, 0.35)';
+  ctx.fillStyle = `rgba(34, 197, 94, ${(0.11 + pulse * 0.07).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(34, 197, 94, ${(0.28 + pulse * 0.22).toFixed(3)})`;
   ctx.fill();
   ctx.stroke();
+  if (!reducedMotionEnabled) {
+    ctx.beginPath();
+    ctx.arc(liveX + 9, topY + 11, 2.5 + pulse * 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(34, 197, 94, ${((1 - pulse) * 0.42).toFixed(3)})`;
+    ctx.fill();
+  }
   ctx.beginPath();
   ctx.arc(liveX + 9, topY + 11, 2.5, 0, Math.PI * 2);
   ctx.fillStyle = '#22c55e';
@@ -11264,16 +11524,17 @@ function renderResourcesView(x, y, w, h) {
   ctx.fillStyle = '#86efac';
   ctx.fillText('Live', liveX + 15, topY + 11.5);
 
-  // Always Show iOS Switch Pill on right
+  // Always Show iOS Switch Pill on right (animated sliding thumb)
   const asW = 108;
   const asH = 24;
   const asX = contentX + contentW - asW;
   const asY = topY - 1;
   const isAsHov = hoveredButtonId === 'res_toggle_always_show';
+  const asT = Math.max(0, Math.min(1, resAnim.alwaysShow));
   ctx.beginPath();
   ctx.roundRect(asX, asY, asW, asH, 12);
   ctx.fillStyle = isAsHov ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.05)';
-  ctx.strokeStyle = alwaysShowResources ? 'rgba(56, 189, 248, 0.45)' : 'rgba(255,255,255,0.12)';
+  ctx.strokeStyle = asT > 0.05 ? `rgba(56, 189, 248, ${(0.12 + asT * 0.38).toFixed(3)})` : 'rgba(255,255,255,0.12)';
   ctx.fill();
   ctx.stroke();
 
@@ -11282,10 +11543,12 @@ function renderResourcesView(x, y, w, h) {
   const swY = asY + 5;
   ctx.beginPath();
   ctx.roundRect(swX, swY, 24, 14, 7);
-  ctx.fillStyle = alwaysShowResources ? '#0ea5e9' : 'rgba(255,255,255,0.18)';
+  ctx.fillStyle = asT > 0.05
+    ? `rgba(${Math.round(14 * asT + 255 * (1 - asT) * 0.18)}, ${Math.round(165 * asT + 255 * (1 - asT) * 0.18)}, ${Math.round(233 * asT + 255 * (1 - asT) * 0.18)}, ${(0.18 + asT * 0.82).toFixed(3)})`
+    : 'rgba(255,255,255,0.18)';
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(alwaysShowResources ? (swX + 17) : (swX + 7), swY + 7, 5, 0, Math.PI * 2);
+  ctx.arc(swX + 7 + asT * 10, swY + 7, 5, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
 
@@ -11295,65 +11558,71 @@ function renderResourcesView(x, y, w, h) {
   ctx.fillText('Always Show', swX + 29, asY + asH / 2 + 0.5);
   interactiveButtons.push({ id: 'res_toggle_always_show', x: asX, y: asY, w: asW, h: asH });
 
-  // Top Row: 4 Rich Metric Cards with Icon Badge + Sparkline + Big Value + Progress Bar
+  // Top Row: 4 Rich Animated Metric Cards with Icon Badge + Sparkline + Big Value + Progress Bar
   const cardY = topY + 30;
   const cardH = 74;
   const cardGap = 8;
   const cardW = Math.floor((contentW - cardGap * 3) / 4);
   const res = systemResources || {};
   const metrics = [
-    { icon: 'cpu', label: 'CPU', val: `${Math.round(res.cpu || 0)}%`, sub: 'Processor', pct: (res.cpu || 0) / 100, col: '#38bdf8', hist: resHistory.cpu },
-    { icon: 'ram', label: 'RAM', val: `${Math.round(res.ramPct || 0)}%`, sub: `${res.ramUsedGb || 0}/${res.ramTotalGb || 0} GB`, pct: (res.ramPct || 0) / 100, col: '#a78bfa', hist: resHistory.ram },
-    { icon: 'gpu', label: 'GPU', val: `${Math.round(res.gpu || 0)}%`, sub: '3D Engine', pct: (res.gpu || 0) / 100, col: '#34d399', hist: resHistory.gpu },
-    { icon: 'wifi', label: 'Wi-Fi', val: formatNetSpeed(res.netDownKbps), sub: `↑ ${formatNetSpeed(res.netUpKbps)}`, pct: Math.min(1, (res.netDownKbps || 0) / 10240), col: '#fbbf24', hist: resHistory.net }
+    { icon: 'cpu', label: 'CPU', val: `${Math.round(resAnim.cpu)}%`, sub: 'Processor', pct: resAnim.cpu / 100, col: '#38bdf8', hist: resHistory.cpu },
+    { icon: 'ram', label: 'RAM', val: `${Math.round(resAnim.ram)}%`, sub: `${res.ramUsedGb || 0}/${res.ramTotalGb || 0} GB`, pct: resAnim.ram / 100, col: '#a78bfa', hist: resHistory.ram },
+    { icon: 'gpu', label: 'GPU', val: `${Math.round(resAnim.gpu)}%`, sub: '3D Engine', pct: resAnim.gpu / 100, col: '#34d399', hist: resHistory.gpu },
+    { icon: 'wifi', label: 'Wi-Fi', val: formatNetSpeed(resAnim.net), sub: `↑ ${formatNetSpeed(res.netUpKbps)}`, pct: Math.min(1, resAnim.net / 10240), col: '#fbbf24', hist: resHistory.net }
   ];
 
   metrics.forEach((m, idx) => {
+    const mId = `res_metric_${idx}`;
+    const hov = resCardHover[mId] || 0;
+    const liftY = reducedMotionEnabled ? 0 : (-1.5 * hov);
     const cx = contentX + idx * (cardW + cardGap);
+    const cy = cardY + liftY;
     ctx.beginPath();
-    ctx.roundRect(cx, cardY, cardW, cardH, 10);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.roundRect(cx, cy, cardW, cardH, 10);
+    ctx.fillStyle = `rgba(255, 255, 255, ${(0.035 + hov * 0.035).toFixed(3)})`;
+    ctx.strokeStyle = hov > 0.05 ? colorWithAlpha(m.col, 0.16 + hov * 0.34) : 'rgba(255, 255, 255, 0.08)';
     ctx.lineWidth = 1;
     ctx.fill();
     ctx.stroke();
 
     // Top row: colored icon badge + label + sparkline
     ctx.beginPath();
-    ctx.roundRect(cx + 9, cardY + 8, 18, 18, 5);
-    ctx.fillStyle = colorWithAlpha(m.col, 0.14);
-    ctx.strokeStyle = colorWithAlpha(m.col, 0.32);
+    ctx.roundRect(cx + 9, cy + 8, 18, 18, 5);
+    ctx.fillStyle = colorWithAlpha(m.col, 0.14 + hov * 0.08);
+    ctx.strokeStyle = colorWithAlpha(m.col, 0.32 + hov * 0.25);
     ctx.fill();
     ctx.stroke();
-    drawResBadgeIcon(m.icon, cx + 18, cardY + 17, m.col);
+    drawResBadgeIcon(m.icon, cx + 18, cy + 17, m.col);
 
     ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#cbd5e1';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(m.label, cx + 31, cardY + 17);
+    ctx.fillText(m.label, cx + 31, cy + 17);
 
-    drawSparkline(m.hist, cx + cardW - 36, cardY + 11, 27, 11, m.col);
+    drawSparkline(m.hist, cx + cardW - 36, cy + 11, 27, 11, m.col, now * 0.004 + idx * 1.1);
 
     ctx.font = '700 15.5px "Segoe UI Variable Display", Inter, sans-serif';
     ctx.fillStyle = '#ffffff';
     ctx.textBaseline = 'top';
-    ctx.fillText(truncateToWidth(m.val, cardW - 18, ctx.font), cx + 9, cardY + 30);
+    ctx.fillText(truncateToWidth(m.val, cardW - 18, ctx.font), cx + 9, cy + 30);
 
     ctx.font = '400 9px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#71717a';
-    ctx.fillText(truncateToWidth(m.sub, cardW - 18, ctx.font), cx + 9, cardY + 49);
+    ctx.fillText(truncateToWidth(m.sub, cardW - 18, ctx.font), cx + 9, cy + 49);
 
     const barW = cardW - 18;
     ctx.beginPath();
-    ctx.roundRect(cx + 9, cardY + cardH - 8, barW, 3, 1.5);
+    ctx.roundRect(cx + 9, cy + cardH - 8, barW, 3, 1.5);
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fill();
     const fillW = Math.max(4, Math.round(barW * Math.max(0, Math.min(1, m.pct))));
     ctx.beginPath();
-    ctx.roundRect(cx + 9, cardY + cardH - 8, fillW, 3, 1.5);
+    ctx.roundRect(cx + 9, cy + cardH - 8, fillW, 3, 1.5);
     ctx.fillStyle = m.col;
     ctx.fill();
+
+    interactiveButtons.push({ id: mId, x: cx, y: cardY, w: cardW, h: cardH });
   });
 
   // Second Row: Cleanup Cards or Allow Cleanup Gate
@@ -11441,55 +11710,87 @@ function renderResourcesView(x, y, w, h) {
     return;
   }
 
-  // 4 Cleanup Action Cards (Trash, Win Temp, %TEMP%, Clear RAM)
+  // 4 Cleanup Action Cards (Trash, Win Temp, %TEMP%, Clear RAM) with Progress Bar & Green Flash Fade
   const actCards = [
-    { id: 'res_clean_trash', title: 'Clear Trash', sub: 'Recycle Bin', tag: 'Clean', icon: 'trash', col: '#f87171' },
-    { id: 'res_clean_win_temp', title: 'Win Temp', sub: 'System Cache', tag: 'Purge', icon: 'folder', col: '#38bdf8' },
-    { id: 'res_clean_user_temp', title: '%TEMP%', sub: 'User Temp', tag: 'Flush', icon: 'filex', col: '#fbbf24' },
-    { id: 'res_clean_ram', title: 'Clear RAM', sub: 'Free Memory', tag: 'Boost', icon: 'bolt', col: '#a78bfa' }
+    { id: 'res_clean_trash', act: 'trash', title: 'Clear Trash', sub: 'Recycle Bin', tag: 'Clean', icon: 'trash', col: '#f87171' },
+    { id: 'res_clean_win_temp', act: 'win_temp', title: 'Win Temp', sub: 'System Cache', tag: 'Purge', icon: 'folder', col: '#38bdf8' },
+    { id: 'res_clean_user_temp', act: 'user_temp', title: '%TEMP%', sub: 'User Temp', tag: 'Flush', icon: 'filex', col: '#fbbf24' },
+    { id: 'res_clean_ram', act: 'ram', title: 'Clear RAM', sub: 'Free Memory', tag: 'Boost', icon: 'bolt', col: '#a78bfa' }
   ];
   const actH = 74;
   actCards.forEach((b, idx) => {
     const bx = contentX + idx * (cardW + cardGap);
-    const isHov = hoveredButtonId === b.id;
+    const hov = resCardHover[b.id] || 0;
+    const fx = resCardFx[b.act];
+    const inProg = fx && fx.phase === 'progress';
+    const g = (fx && fx.phase === 'success') ? (fx.greenAlpha || 0) : 0;
+    const liftY = reducedMotionEnabled ? 0 : (-1.5 * hov);
+    const by = clY + liftY;
+
+    ctx.save();
     ctx.beginPath();
-    ctx.roundRect(bx, clY, cardW, actH, 10);
-    ctx.fillStyle = isHov ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.035)';
-    ctx.strokeStyle = isHov ? colorWithAlpha(b.col, 0.55) : 'rgba(255, 255, 255, 0.08)';
+    ctx.roundRect(bx, by, cardW, actH, 10);
+    if (g > 0.01) {
+      ctx.fillStyle = `rgba(34, 197, 94, ${(0.05 + g * 0.28).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(74, 222, 128, ${(0.18 + g * 0.72).toFixed(3)})`;
+    } else if (inProg) {
+      ctx.fillStyle = colorWithAlpha(b.col, 0.09);
+      ctx.strokeStyle = colorWithAlpha(b.col, 0.55);
+    } else {
+      ctx.fillStyle = `rgba(255, 255, 255, ${(0.035 + hov * 0.045).toFixed(3)})`;
+      ctx.strokeStyle = hov > 0.05 ? colorWithAlpha(b.col, 0.14 + hov * 0.42) : 'rgba(255, 255, 255, 0.08)';
+    }
     ctx.lineWidth = 1;
     ctx.fill();
     ctx.stroke();
 
-    // Colored icon badge top-left
+    // Colored icon badge top-left (shifts to green on completion)
+    const activeCol = g > 0.25 ? '#4ade80' : b.col;
     ctx.beginPath();
-    ctx.roundRect(bx + 9, clY + 9, 22, 22, 6);
-    ctx.fillStyle = colorWithAlpha(b.col, 0.14);
-    ctx.strokeStyle = colorWithAlpha(b.col, 0.35);
+    ctx.roundRect(bx + 9, by + 9, 22, 22, 6);
+    ctx.fillStyle = colorWithAlpha(activeCol, 0.14 + g * 0.14);
+    ctx.strokeStyle = colorWithAlpha(activeCol, 0.35 + g * 0.35);
     ctx.fill();
     ctx.stroke();
-    drawResBadgeIcon(b.icon, bx + 20, clY + 20, b.col);
+    drawResBadgeIcon(b.icon, bx + 20, by + 20, activeCol);
 
     // Top-right tag pill
+    const tagLabel = inProg ? `${Math.round((fx.progress || 0) * 100)}%` : (g > 0.25 ? 'Done' : b.tag);
     ctx.font = '600 8.5px "Segoe UI Variable Text", Inter, sans-serif';
-    const tagW = Math.ceil(ctx.measureText(b.tag).width) + 10;
+    const tagW = Math.ceil(ctx.measureText(tagLabel).width) + 10;
     ctx.beginPath();
-    ctx.roundRect(bx + cardW - tagW - 8, clY + 11, tagW, 16, 5);
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.roundRect(bx + cardW - tagW - 8, by + 11, tagW, 16, 5);
+    ctx.fillStyle = g > 0.25 ? `rgba(34, 197, 94, ${(0.22 * g).toFixed(3)})` : 'rgba(255,255,255,0.06)';
     ctx.fill();
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = g > 0.25 ? '#86efac' : (inProg ? b.col : '#94a3b8');
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(b.tag, bx + cardW - tagW / 2 - 8, clY + 19);
+    ctx.fillText(tagLabel, bx + cardW - tagW / 2 - 8, by + 19);
 
     ctx.font = '600 11px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#f4f4f5';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(b.title, bx + 9, clY + 38);
+    ctx.fillText(b.title, bx + 9, by + 38);
 
     ctx.font = '400 9px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = '#71717a';
-    ctx.fillText(b.sub, bx + 9, clY + 54);
+    ctx.fillStyle = g > 0.25 ? '#86efac' : '#71717a';
+    ctx.fillText(g > 0.25 ? 'Completed' : b.sub, bx + 9, by + 53);
+
+    // Animated fake progress bar along bottom of card
+    if (inProg || g > 0.02) {
+      const pBarW = cardW - 18;
+      const pPct = inProg ? Math.max(0.06, Math.min(1, fx.progress || 0)) : 1.0;
+      ctx.beginPath();
+      ctx.roundRect(bx + 9, by + actH - 7, pBarW, 3, 1.5);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.roundRect(bx + 9, by + actH - 7, Math.round(pBarW * pPct), 3, 1.5);
+      ctx.fillStyle = g > 0.02 ? `rgba(74, 222, 128, ${g.toFixed(3)})` : b.col;
+      ctx.fill();
+    }
+    ctx.restore();
 
     interactiveButtons.push({ id: b.id, x: bx, y: clY, w: cardW, h: actH });
   });
@@ -11497,10 +11798,12 @@ function renderResourcesView(x, y, w, h) {
   // Bottom Status + Optimize Pill Bar
   const footY = clY + actH + 10;
   const footH = 38;
+  const optG = (resOptFx && resOptFx.phase === 'success') ? (resOptFx.greenAlpha || 0) : 0;
+  const optProg = (resOptFx && resOptFx.phase === 'progress') ? (resOptFx.progress || 0) : 0;
   ctx.beginPath();
   ctx.roundRect(contentX, footY, contentW, footH, 10);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.fillStyle = optG > 0.02 ? `rgba(34, 197, 94, ${(0.03 + optG * 0.14).toFixed(3)})` : 'rgba(255, 255, 255, 0.03)';
+  ctx.strokeStyle = optG > 0.02 ? `rgba(74, 222, 128, ${(0.12 + optG * 0.55).toFixed(3)})` : 'rgba(255, 255, 255, 0.08)';
   ctx.lineWidth = 1;
   ctx.fill();
   ctx.stroke();
@@ -11521,19 +11824,31 @@ function renderResourcesView(x, y, w, h) {
   const optH = 26;
   const optX = contentX + contentW - optW - 6;
   const optY = footY + 6;
-  const isOptHov = hoveredButtonId === 'res_clean_optimize';
-  const optGrad = ctx.createLinearGradient(optX, optY, optX + optW, optY + optH);
-  optGrad.addColorStop(0, isOptHov ? '#38bdf8' : '#2563eb');
-  optGrad.addColorStop(1, isOptHov ? '#2563eb' : '#0284c7');
+  const optHov = resCardHover['res_clean_optimize'] || 0;
+  ctx.save();
   ctx.beginPath();
   ctx.roundRect(optX, optY, optW, optH, 8);
-  ctx.fillStyle = optGrad;
+  if (optG > 0.02) {
+    ctx.fillStyle = `rgba(34, 197, 94, ${(0.45 + optG * 0.5).toFixed(3)})`;
+  } else {
+    const optGrad = ctx.createLinearGradient(optX, optY, optX + optW, optY + optH);
+    optGrad.addColorStop(0, optHov > 0.3 ? '#38bdf8' : '#2563eb');
+    optGrad.addColorStop(1, optHov > 0.3 ? '#2563eb' : '#0284c7');
+    ctx.fillStyle = optGrad;
+  }
   ctx.fill();
+  if (optProg > 0 && optProg < 1) {
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.fillRect(optX, optY, Math.round(optW * optProg), optH);
+  }
+  ctx.restore();
 
   ctx.font = '700 10.5px "Segoe UI Variable Text", Inter, sans-serif';
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
-  ctx.fillText(cleanupBusy ? 'Working...' : '✦ Optimize', optX + optW / 2, optY + optH / 2 + 0.5);
+  const optLabel = optProg > 0 ? `${Math.round(optProg * 100)}%` : (optG > 0.25 ? 'Done' : (cleanupBusy ? 'Working...' : 'Optimize'));
+  ctx.fillText(optLabel, optX + optW / 2, optY + optH / 2 + 0.5);
   interactiveButtons.push({ id: 'res_clean_optimize', x: optX, y: optY, w: optW, h: optH });
 }
 
@@ -11761,18 +12076,17 @@ function renderNotificationCenterView(x, y, w, h) {
 
   if (itemsToShow.length === 0) {
     ctx.save();
-    ctx.font = '28px "Segoe UI Emoji", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('🔔', x + w / 2, listY + 50);
+    drawVectorSymbol(ctx, 'bell', x + w / 2, listY + 46, 22, '#64748b');
 
     ctx.font = '600 13px "Segoe UI Variable Display", Inter, sans-serif';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText('All caught up', x + w / 2, listY + 90);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('All caught up', x + w / 2, listY + 84);
 
     ctx.font = '400 11px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#64748b';
-    ctx.fillText('New notifications from Windows apps & agents will appear here.', x + w / 2, listY + 112);
+    ctx.fillText('New notifications from Windows apps will appear here.', x + w / 2, listY + 106);
     ctx.restore();
     return;
   }
@@ -11798,13 +12112,23 @@ function renderNotificationCenterView(x, y, w, h) {
       ctx.fill();
     }
 
-    // App Icon & Name
+    // Real App Icon (if fetched) + App Name (zero emojis)
     const textLeft = contentX + (notif.read ? 14 : 22);
+    const iconImg = getNotifIconImage(notif.iconDataUrl);
+    if (iconImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(textLeft, iy + 7, 15, 15, 3.5);
+      ctx.clip();
+      ctx.drawImage(iconImg, textLeft, iy + 7, 15, 15);
+      ctx.restore();
+    }
+    const appTextX = iconImg ? (textLeft + 20) : textLeft;
     ctx.font = '600 11.5px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#38bdf8';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(`${notif.icon || '🔔'} ${notif.app}`, textLeft, iy + 8);
+    ctx.fillText(notif.app || 'Notification', appTextX, iy + 8);
 
     // Timestamp
     const timeAgoStr = formatRelativeTime(notif.timestamp);
@@ -11863,28 +12187,26 @@ function renderNotificationBannerView(x, y, w, h) {
   ctx.fill();
   ctx.restore();
 
-  // App Icon circle on left (quiet dark neutral)
-  const iconSize = 34;
-  const iconX = x + 16;
-  const iconY = y + (h - iconSize) / 2;
+  // Real App Icon on left only when available (no emoji fallback)
+  const iconImg = getNotifIconImage(notif.iconDataUrl);
+  let textX = x + 18;
+  if (iconImg) {
+    const iconSize = 34;
+    const iconX = x + 16;
+    const iconY = y + (h - iconSize) / 2;
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(iconX + iconSize / 2, iconY + iconSize / 2, iconSize / 2, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 1;
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.font = '18px "Segoe UI Emoji", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(notif.icon || '🔔', iconX + iconSize / 2, iconY + iconSize / 2);
-  ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(iconX, iconY, iconSize, iconSize, 9);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fill();
+    ctx.clip();
+    ctx.drawImage(iconImg, iconX + 3, iconY + 3, iconSize - 6, iconSize - 6);
+    ctx.restore();
+    textX = iconX + iconSize + 12;
+  }
 
   // Content Column
-  const textX = iconX + iconSize + 12;
   const maxW = Math.max(80, w - (textX - x) - 44);
 
   // Line 1: App Name (quiet neutral)

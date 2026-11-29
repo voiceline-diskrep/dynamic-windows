@@ -7,7 +7,12 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use windows::core::PWSTR;
+use windows::core::{GUID, PWSTR};
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
+    SetupDiGetDevicePropertyW, DIGCF_PRESENT, SP_DEVINFO_DATA,
+};
+use windows::Win32::Devices::Properties::{DEVPROPTYPE, DEVPROPKEY};
 use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::NetworkManagement::IpHelper::{GetIfTable, MIB_IFTABLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -205,11 +210,11 @@ impl SystemResourceMonitor {
         self.prev_net_out = nout;
         self.prev_net_at = Some(now);
 
-        // 4. GPU (optional, throttled to every 4s only when Resources view is active)
+        // 4. GPU (optional, throttled to every 8s only when Resources view is active)
         if include_gpu {
             let due = self
                 .last_gpu_at
-                .map(|t| now.duration_since(t).as_secs() >= 4)
+                .map(|t| now.duration_since(t).as_secs() >= 8)
                 .unwrap_or(true);
             if due {
                 self.last_gpu_at = Some(now);
@@ -340,8 +345,101 @@ pub fn run_cleanup_action(action: &str) -> Value {
 }
 
 // -----------------------------------------------------------------------------
-// Bluetooth Connection & Battery Detector
+// Bluetooth Connection & Battery Detector (Native Win32 SetupAPI — Zero PowerShell)
 // -----------------------------------------------------------------------------
+
+const GUID_DEVCLASS_BLUETOOTH: GUID = GUID::from_u128(0xe0cbf06c_cd8b_4647_bb8a_263b43f0f974);
+const DEVPKEY_BT_IS_CONNECTED: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID::from_u128(0x83da6326_97a6_4088_9453_a1923f573b29),
+    pid: 15,
+};
+const DEVPKEY_BT_INSTANCE_ID: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID::from_u128(0x78c34fc8_104a_4aca_9ea4_524d52996e57),
+    pid: 256,
+};
+const DEVPKEY_BT_FRIENDLY_NAME: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+    pid: 14,
+};
+const DEVPKEY_BT_DEVICE_DESC: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+    pid: 2,
+};
+const DEVPKEY_BT_BATTERY: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5),
+    pid: 2,
+};
+
+fn read_devprop_bytes(
+    dev_info: windows::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO,
+    dev_data: &SP_DEVINFO_DATA,
+    key: &DEVPROPKEY,
+) -> Option<Vec<u8>> {
+    unsafe {
+        let mut prop_type = DEVPROPTYPE::default();
+        let mut required: u32 = 0;
+        let _ = SetupDiGetDevicePropertyW(
+            dev_info,
+            dev_data,
+            key,
+            &mut prop_type,
+            None,
+            Some(&mut required),
+            0,
+        );
+        if required == 0 || required > 4096 {
+            return None;
+        }
+        let mut buf = vec![0u8; required as usize];
+        if SetupDiGetDevicePropertyW(
+            dev_info,
+            dev_data,
+            key,
+            &mut prop_type,
+            Some(&mut buf),
+            Some(&mut required),
+            0,
+        )
+        .is_ok()
+        {
+            Some(buf)
+        } else {
+            None
+        }
+    }
+}
+
+fn read_devprop_string(
+    dev_info: windows::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO,
+    dev_data: &SP_DEVINFO_DATA,
+    key: &DEVPROPKEY,
+) -> Option<String> {
+    let bytes = read_devprop_bytes(dev_info, dev_data, key)?;
+    if bytes.len() < 2 {
+        return None;
+    }
+    let u16s: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&v| v != 0)
+        .collect();
+    let s = String::from_utf16_lossy(&u16s).trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+fn clean_bt_name(raw: &str) -> String {
+    let mut s = raw.trim();
+    for suffix in [" Hands-Free", " Avrcp", " Stereo"] {
+        if let Some(idx) = s.find(suffix) {
+            s = s[..idx].trim();
+        }
+    }
+    s.to_string()
+}
 
 pub struct BluetoothMonitor {
     initialized: bool,
@@ -356,71 +454,79 @@ impl BluetoothMonitor {
         }
     }
 
-    /// Polls connected Bluetooth audio/HID devices & battery levels.
+    /// Polls connected Bluetooth audio/HID devices & battery levels natively via SetupAPI.
     /// Returns newly connected devices (empty on initial seed poll).
     pub fn poll_newly_connected(&mut self) -> Vec<Value> {
-        let script = r#"
-$ErrorActionPreference='SilentlyContinue'
-$devs = Get-PnpDevice -Class Bluetooth -Status OK | Where-Object { $_.InstanceId -like 'BTHENUM\*' -or $_.InstanceId -like 'BTHLE\*' }
-$out = @()
-foreach ($d in $devs) {
-  $conn = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{83DA6326-97A6-4088-9453-A1923F573B29} 15').Data
-  if ($conn -eq $true) {
-    $batt = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2').Data
-    $name = ($d.FriendlyName -replace '\s+(Hands-Free.*|Avrcp.*|Stereo.*)$','').Trim()
-    if ($name) {
-      $out += [PSCustomObject]@{ id = $d.InstanceId; name = $name; battery = if ($null -ne $batt) { [int]$batt } else { -1 } }
-    }
-  }
-}
-$out | ConvertTo-Json -Compress
-"#;
-        let Ok(out) = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                script,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-        else {
-            return Vec::new();
-        };
-
-        let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if raw.is_empty() {
-            self.connected_ids.clear();
-            self.initialized = true;
-            return Vec::new();
-        }
-
-        let parsed: Vec<Value> = match serde_json::from_str::<Value>(&raw) {
-            Ok(Value::Array(arr)) => arr,
-            Ok(v @ Value::Object(_)) => vec![v],
-            _ => Vec::new(),
-        };
-
         let mut next_ids = HashSet::new();
         let mut newly = Vec::new();
         let mut seen_names = HashSet::new();
 
-        for item in parsed {
-            let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if id.is_empty() || name.is_empty() {
-                continue;
+        unsafe {
+            let Ok(dev_info) = SetupDiGetClassDevsW(
+                Some(&GUID_DEVCLASS_BLUETOOTH),
+                None,
+                None,
+                DIGCF_PRESENT,
+            ) else {
+                return newly;
+            };
+
+            let mut idx: u32 = 0;
+            loop {
+                let mut dev_data = SP_DEVINFO_DATA {
+                    cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                    ..Default::default()
+                };
+                if SetupDiEnumDeviceInfo(dev_info, idx, &mut dev_data).is_err() {
+                    break;
+                }
+                idx += 1;
+
+                let is_connected = read_devprop_bytes(dev_info, &dev_data, &DEVPKEY_BT_IS_CONNECTED)
+                    .and_then(|b| b.first().copied())
+                    .map(|v| v != 0)
+                    .unwrap_or(false);
+                if !is_connected {
+                    continue;
+                }
+
+                let Some(inst_id) =
+                    read_devprop_string(dev_info, &dev_data, &DEVPKEY_BT_INSTANCE_ID)
+                else {
+                    continue;
+                };
+                let upper = inst_id.to_uppercase();
+                if !upper.starts_with("BTHENUM\\") && !upper.starts_with("BTHLE\\") {
+                    continue;
+                }
+
+                let raw_name = read_devprop_string(dev_info, &dev_data, &DEVPKEY_BT_FRIENDLY_NAME)
+                    .or_else(|| read_devprop_string(dev_info, &dev_data, &DEVPKEY_BT_DEVICE_DESC))
+                    .unwrap_or_default();
+                let name = clean_bt_name(&raw_name);
+                if name.is_empty() {
+                    continue;
+                }
+
+                next_ids.insert(inst_id.clone());
+                if self.initialized
+                    && !self.connected_ids.contains(&inst_id)
+                    && seen_names.insert(name.clone())
+                {
+                    let batt = read_devprop_bytes(dev_info, &dev_data, &DEVPKEY_BT_BATTERY)
+                        .and_then(|b| b.first().copied())
+                        .filter(|&v| v <= 100);
+                    newly.push(json!({
+                        "name": name,
+                        "battery": match batt {
+                            Some(v) => Value::from(v),
+                            None => Value::Null,
+                        }
+                    }));
+                }
             }
-            next_ids.insert(id.clone());
-            if self.initialized && !self.connected_ids.contains(&id) && seen_names.insert(name.clone()) {
-                let batt = item.get("battery").and_then(|v| v.as_i64()).unwrap_or(-1);
-                newly.push(json!({
-                    "name": name,
-                    "battery": if batt >= 0 && batt <= 100 { Value::from(batt) } else { Value::Null }
-                }));
-            }
+
+            let _ = SetupDiDestroyDeviceInfoList(dev_info);
         }
 
         self.connected_ids = next_ids;
