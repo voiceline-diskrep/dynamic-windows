@@ -6,8 +6,8 @@ A lightweight native Windows 10/11 desktop overlay written in Rust and WebView2,
 
 Get the latest release from [GitHub Releases](https://github.com/voiceline-diskrep/dynamic-windows/releases/latest) or directly from the repository root:
 
-- **Installer (.exe)**: [DynamicWindows-Setup-v2.4.4.exe](https://github.com/voiceline-diskrep/dynamic-windows/releases/latest/download/DynamicWindows-Setup-v2.4.4.exe) (self-contained C# setup, no admin rights required)
-- **Portable Archive (.zip)**: [DynamicWindows-2.4.4.zip](https://github.com/voiceline-diskrep/dynamic-windows/releases/latest/download/DynamicWindows-2.4.4.zip)
+- **Installer (.exe)**: [DynamicWindows-Setup-v2.4.5.exe](https://github.com/voiceline-diskrep/dynamic-windows/releases/latest/download/DynamicWindows-Setup-v2.4.5.exe) (self-contained C# setup, no admin rights required)
+- **Portable Archive (.zip)**: [DynamicWindows-2.4.5.zip](https://github.com/voiceline-diskrep/dynamic-windows/releases/latest/download/DynamicWindows-2.4.5.zip)
 
 ## Features
 

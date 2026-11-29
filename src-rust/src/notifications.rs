@@ -139,18 +139,29 @@ impl NotificationMonitor {
         }
     }
 
-    /// Polls WinRT UserNotificationListener natively.
-    /// Returns `(newly_arrived_notifications, list_updated)`.
-    pub fn poll(&mut self) -> (Vec<Value>, bool) {
-        if self.paused {
+    /// Polls WinRT UserNotificationListener without holding the NotificationMonitor mutex
+    /// during slow WinRT async calls, preventing UI thread stalls at startup.
+    pub fn poll_concurrent(monitor: &std::sync::Mutex<Self>) -> (Vec<Value>, bool) {
+        let (paused, suppress, mut local_cache) = {
+            let g = monitor.lock().unwrap();
+            (g.paused, g.suppress_windows_toasts, g.icon_cache.clone())
+        };
+        if paused {
             return (Vec::new(), false);
         }
 
-        if self.suppress_windows_toasts {
+        if suppress {
             crate::sys_win::ensure_windows_toast_suppression_active();
         }
 
-        let raw_items = fetch_winrt_notifications(self.suppress_windows_toasts, &mut self.icon_cache);
+        let raw_items = fetch_winrt_notifications(suppress, &mut local_cache);
+
+        let mut g = monitor.lock().unwrap();
+        g.icon_cache = local_cache;
+        g.apply_raw_items(raw_items)
+    }
+
+    fn apply_raw_items(&mut self, raw_items: Vec<RawToast>) -> (Vec<Value>, bool) {
         let mut new_alerts = Vec::new();
         let mut any_new = false;
 
@@ -197,6 +208,22 @@ impl NotificationMonitor {
         let updated = !self.initialized || any_new;
         self.initialized = true;
         (new_alerts, updated)
+    }
+
+    /// Polls WinRT UserNotificationListener natively.
+    /// Returns `(newly_arrived_notifications, list_updated)`.
+    #[allow(dead_code)]
+    pub fn poll(&mut self) -> (Vec<Value>, bool) {
+        if self.paused {
+            return (Vec::new(), false);
+        }
+
+        if self.suppress_windows_toasts {
+            crate::sys_win::ensure_windows_toast_suppression_active();
+        }
+
+        let raw_items = fetch_winrt_notifications(self.suppress_windows_toasts, &mut self.icon_cache);
+        self.apply_raw_items(raw_items)
     }
 }
 

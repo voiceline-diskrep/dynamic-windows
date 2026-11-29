@@ -58,6 +58,7 @@ const LOW_MEM_BROWSER_ARGS: &str = concat!(
     "--disable-client-side-phishing-detection --no-pings ",
     "--no-first-run --no-default-browser-check ",
     "--renderer-process-limit=1 --disable-site-isolation-trials ",
+    "--js-flags=--optimize-for-size ",
     "--gpu-program-cache-size-kb=512 --disk-cache-size=1048576 --media-cache-size=1048576"
 );
 
@@ -258,6 +259,7 @@ struct AppState {
     resources: Arc<Mutex<SystemResourceMonitor>>,
     screentime: Arc<Mutex<ScreenTimeMonitor>>,
     resources_view_active: Arc<AtomicBool>,
+    screentime_view_active: Arc<AtomicBool>,
 
     game_mode_enabled: Arc<AtomicBool>,
     is_fullscreen: Arc<AtomicBool>,
@@ -1151,6 +1153,9 @@ fn handle_ipc_message(
             state
                 .resources_view_active
                 .store(v == "resources", Ordering::SeqCst);
+            state
+                .screentime_view_active
+                .store(v == "screentime", Ordering::SeqCst);
         }
         "trim-idle-memory" => {
             let _ = proxy.send_event(UserEvent::TrimIdleMemory);
@@ -1722,10 +1727,15 @@ fn main() {
     let notifications = Arc::new(Mutex::new(NotificationMonitor::new(initial_suppress_toasts)));
     let clipboard_history = Arc::new(Mutex::new(Vec::<ClipboardItem>::new()));
     let last_clip_text = Arc::new(Mutex::new(String::new()));
-    let battery = Arc::new(Mutex::new(sys_win::get_battery_status()));
+    let battery = Arc::new(Mutex::new(sys_win::BatteryStatus {
+        has_battery: false,
+        percent: 100,
+        is_charging: false,
+    }));
     let resources = Arc::new(Mutex::new(SystemResourceMonitor::new()));
     let screentime = Arc::new(Mutex::new(ScreenTimeMonitor::new(config::data_dir())));
     let resources_view_active = Arc::new(AtomicBool::new(false));
+    let screentime_view_active = Arc::new(AtomicBool::new(false));
 
     let game_mode_enabled = Arc::new(AtomicBool::new(initial_game_mode));
     let is_fullscreen = Arc::new(AtomicBool::new(false));
@@ -1827,7 +1837,6 @@ fn main() {
         .build(&island_window)
         .expect("Failed to initialize WebView2");
     allow_webview_microphone(&island_webview);
-    let _ = island_webview.set_memory_usage_level(MemoryUsageLevel::Low);
 
     // System Tray
     let tray_menu = Menu::new();
@@ -2016,6 +2025,7 @@ fn main() {
         let res_ref = resources.clone();
         let st_ref = screentime.clone();
         let res_view_ref = resources_view_active.clone();
+        let st_view_ref = screentime_view_active.clone();
         let cfg_ref = config.clone();
         let hist_ref = clipboard_history.clone();
         let last_ref = last_clip_text.clone();
@@ -2024,6 +2034,9 @@ fn main() {
         let p = proxy.clone();
 
         spawn_lean("dw-monitors", 256, move || {
+            // Let WebView2 finish initial load & first paint before running startup WinRT/disk scans
+            thread::sleep(Duration::from_millis(650));
+
             let first_batt = sys_win::get_battery_status();
             let has_batt = first_batt.has_battery;
             *batt_ref.lock().unwrap() = first_batt.clone();
@@ -2161,10 +2174,7 @@ fn main() {
                 };
                 if now.duration_since(last_notif) >= notif_iv {
                     last_notif = now;
-                    let (alerts, updated) = {
-                        let mut g = n.lock().unwrap();
-                        g.poll()
-                    };
+                    let (alerts, updated) = NotificationMonitor::poll_concurrent(&n);
                     if updated || !alerts.is_empty() {
                         let _ = p.send_event(UserEvent::NotificationsPollResult(alerts, updated));
                     }
@@ -2190,11 +2200,10 @@ fn main() {
                     }
                 }
 
-                // Working-set trim once after startup settles (+8s) — avoid periodic trimming
-                // during active sessions so live V8/GPU code pages are never evicted and re-faulted.
-                if !initial_trim_done && now.duration_since(start) >= Duration::from_secs(8) {
+                // Working-set trim once after startup settles (+6s) — also switches WebView2 to Low memory mode
+                if !initial_trim_done && now.duration_since(start) >= Duration::from_secs(6) {
                     initial_trim_done = true;
-                    sys_win::trim_process_tree_memory();
+                    let _ = p.send_event(UserEvent::TrimIdleMemory);
                 }
 
                 // System Resources poll (every 2s when Resources tab is open or Always Show is enabled)
@@ -2211,16 +2220,19 @@ fn main() {
                     }
                 }
 
-                // Screen Time tick (every 2s, lightweight GetForegroundWindow)
+                // Screen Time tick (every 2s, lightweight GetForegroundWindow; only dispatch JS when Screen Time tab is open)
                 if now.duration_since(last_st) >= Duration::from_secs(2) {
                     let elapsed = now.duration_since(last_st).as_secs().max(1);
                     last_st = now;
+                    let st_open = st_view_ref.load(Ordering::SeqCst);
                     let st_json = {
                         let mut g = st_ref.lock().unwrap();
                         g.tick(elapsed);
-                        g.to_json()
+                        if st_open { Some(g.to_json()) } else { None }
                     };
-                    let _ = p.send_event(UserEvent::ScreenTimeUpdated(st_json));
+                    if let Some(payload) = st_json {
+                        let _ = p.send_event(UserEvent::ScreenTimeUpdated(payload));
+                    }
                 }
 
                 // Bluetooth newly-connected device + battery poll (every 6s)
@@ -2269,6 +2281,7 @@ fn main() {
         resources,
         screentime,
         resources_view_active,
+        screentime_view_active,
         game_mode_enabled,
         is_fullscreen,
         game_mode_ipc_hidden,

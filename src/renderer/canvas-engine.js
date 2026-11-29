@@ -2633,7 +2633,9 @@ function dismissSongAnnouncement() {
 }
 
 try {
-  const initGm = ipcRenderer.sendSync('get-game-mode');
+  const initGm = (typeof window !== 'undefined' && window.__DW_INIT_STATE__ && window.__DW_INIT_STATE__.gameMode)
+    ? window.__DW_INIT_STATE__.gameMode
+    : ipcRenderer.sendSync('get-game-mode');
   if (initGm && typeof initGm.enabled === 'boolean') {
     gameModeEnabled = initGm.enabled;
     isGameModeFullscreen = Boolean(initGm.isFullscreen);
@@ -4853,7 +4855,7 @@ function animate(now) {
           if (!liquidGlassEnabled) liquidBackdropImg = null;
           ipcRenderer.send('trim-idle-memory');
         }
-      }, 25000);
+      }, 10000);
     }
     const wakeDelay = getNextIdleWakeDelayMs(snap);
     if (wakeDelay !== null) {
