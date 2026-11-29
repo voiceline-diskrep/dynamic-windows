@@ -30,7 +30,7 @@ if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
 const exePath = path.join(outDir, `DynamicWindows-Setup-v${version}.exe`);
 const setupCs = path.join(__dirname, 'setup', 'Setup.cs');
-const iconIco = path.join(repo, 'app_icon.ico');
+const iconIco = path.join(repo, 'src', 'renderer', 'assets', 'app_icon.ico');
 
 // Ensure Setup.cs version matches package.json
 let csContent = fs.readFileSync(setupCs, 'utf8');

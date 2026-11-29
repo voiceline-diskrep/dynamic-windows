@@ -5,8 +5,8 @@ pub struct Asset {
     pub mime: &'static str,
 }
 
-pub const APP_ICON_PNG: &[u8] = include_bytes!("../../app_icon.png");
-pub const APP_ICON_ICO: &[u8] = include_bytes!("../../app_icon.ico");
+pub const APP_ICON_PNG: &[u8] = include_bytes!("../../src/renderer/assets/app_icon.png");
+pub const APP_ICON_ICO: &[u8] = include_bytes!("../../src/renderer/assets/app_icon.ico");
 
 pub fn get_asset(raw_path: &str) -> Option<Asset> {
     let path = raw_path.split('?').next().unwrap_or(raw_path);
@@ -51,15 +51,15 @@ pub fn get_asset(raw_path: &str) -> Option<Asset> {
             })
         }
         "antigravity_logo.png" => Some(Asset {
-            bytes: include_bytes!("../../antigravity_logo.png"),
+            bytes: include_bytes!("../../src/renderer/assets/antigravity_logo.png"),
             mime: "image/png",
         }),
         "claude_code_logo.svg" => Some(Asset {
-            bytes: include_bytes!("../../claude_code_logo.svg"),
+            bytes: include_bytes!("../../src/renderer/assets/claude_code_logo.svg"),
             mime: "image/svg+xml; charset=utf-8",
         }),
         "codex_logo.svg" => Some(Asset {
-            bytes: include_bytes!("../../codex_logo.svg"),
+            bytes: include_bytes!("../../src/renderer/assets/codex_logo.svg"),
             mime: "image/svg+xml; charset=utf-8",
         }),
         "app_icon.png" => Some(Asset {
