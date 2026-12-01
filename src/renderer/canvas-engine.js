@@ -931,8 +931,8 @@ if (typeof __initState.displayMode === 'string' && (__initState.displayMode === 
   displayMode = __initState.displayMode;
   displayModeMorph = displayMode === 'notch' ? 1.0 : 0.0;
 }
-if (startupIntroUserName && !userName) {
-  userName = startupIntroUserName;
+if (startupIntroUserName && !currentUserName) {
+  currentUserName = startupIntroUserName;
 }
 let mediaTabLyricsVisible = true;
 let mediaLyricsPanelAnim = 1.0;
@@ -5878,7 +5878,7 @@ function render() {
       const targetTopY = isNotchMode ? 0 : 8;
       const targetRad = UI.COMPACT_RADIUS;
 
-      const greetName = (userName || startupIntroUserName || '').trim();
+      const greetName = (currentUserName || startupIntroUserName || '').trim();
       const greetStr = greetName ? `hello ${greetName}` : 'hello';
       ctx.font = '600 18px "Segoe UI Variable Display", -apple-system, Inter, sans-serif';
       const startW = Math.max(204, Math.ceil(ctx.measureText(greetStr).width) + 64);
