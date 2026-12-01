@@ -925,7 +925,8 @@ window.dwSetOnboardingActive = function (active) {
 // Startup Center Greeting Intro ("hello <user>" -> smooth continuous rise into top Island/Notch)
 const __initState = (typeof window !== 'undefined' && window.__DW_INIT_STATE__) || {};
 let startupIntroActive = Boolean(__initState.startupIntro);
-let startupIntroStartedAt = startupIntroActive ? performance.now() : 0;
+let startupIntroElapsedMs = 0;
+let startupIntroFrameReady = false;
 let startupIntroUserName = typeof __initState.userName === 'string' ? __initState.userName.trim() : '';
 if (typeof __initState.displayMode === 'string' && (__initState.displayMode === 'island' || __initState.displayMode === 'notch')) {
   displayMode = __initState.displayMode;
@@ -2905,6 +2906,9 @@ function resizeCanvas() {
   canvas.width = Math.round(window.innerWidth * dpr);
   canvas.height = Math.round(window.innerHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (typeof render === 'function') {
+    try { render(); } catch (_) {}
+  }
 }
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
@@ -5859,11 +5863,18 @@ function render() {
 
   if (startupIntroActive) {
     hideNotesDocOverlay();
-    const elapsed = performance.now() - startupIntroStartedAt;
-    const enterDur = 420;
-    const holdEnd = 1220;
-    const flyDur = 820;
-    const settleDur = 140;
+    // Advance intro strictly by clamped frame dt so WebView2 startup hiccups never skip frames
+    if (!startupIntroFrameReady) {
+      startupIntroFrameReady = true;
+    } else {
+      const stepMs = Math.max(4, Math.min(currentDt * 1000, 28));
+      startupIntroElapsedMs += stepMs;
+    }
+    const elapsed = startupIntroElapsedMs;
+    const enterDur = 460;
+    const holdEnd = 1280;
+    const flyDur = 880;
+    const settleDur = 180;
     const totalDur = holdEnd + flyDur + settleDur;
 
     if (elapsed >= totalDur) {
