@@ -913,6 +913,7 @@ window.__dwOnboardingActive = false;
 window.dwSetOnboardingActive = function (active) {
   window.__dwOnboardingActive = Boolean(active);
   if (active) {
+    startupIntroActive = false;
     targetProgress = 0.0;
     animProgress = 0.0;
     hideNotesDocOverlay();
@@ -920,6 +921,19 @@ window.dwSetOnboardingActive = function (active) {
   }
   requestFrame();
 };
+
+// Startup Center Greeting Intro ("hello <user>" -> smooth continuous rise into top Island/Notch)
+const __initState = (typeof window !== 'undefined' && window.__DW_INIT_STATE__) || {};
+let startupIntroActive = Boolean(__initState.startupIntro);
+let startupIntroStartedAt = startupIntroActive ? performance.now() : 0;
+let startupIntroUserName = typeof __initState.userName === 'string' ? __initState.userName.trim() : '';
+if (typeof __initState.displayMode === 'string' && (__initState.displayMode === 'island' || __initState.displayMode === 'notch')) {
+  displayMode = __initState.displayMode;
+  displayModeMorph = displayMode === 'notch' ? 1.0 : 0.0;
+}
+if (startupIntroUserName && !userName) {
+  userName = startupIntroUserName;
+}
 let mediaTabLyricsVisible = true;
 let mediaLyricsPanelAnim = 1.0;
 let currentExpandedH = UI.HOME_H;
@@ -2826,13 +2840,13 @@ const providerLogoCache = {};
 function getProviderLogoImage(provider) {
   const p = String(provider || '').toLowerCase();
   let key = 'antigravity';
-  let src = 'antigravity_logo.png';
+  let src = 'assets/antigravity_logo.png';
   if (p.includes('claude')) {
     key = 'claude';
-    src = 'claude_code_logo.svg';
+    src = 'assets/claude_code_logo.svg';
   } else if (p.includes('codex') || p.includes('openai') || p.includes('chatgpt')) {
     key = 'codex';
-    src = 'codex_logo.svg';
+    src = 'assets/codex_logo.svg';
   }
   if (!providerLogoCache[key]) {
     const img = new Image();
@@ -3839,6 +3853,18 @@ function handleButtonClick(id, data) {
         requestFrame();
       });
     }
+  } else if (id === 'st_day_prev') {
+    if (screenTimeDayMode !== 'yesterday') {
+      screenTimeDayMode = 'yesterday';
+      soundFX.play('tap');
+      requestFrame();
+    }
+  } else if (id === 'st_day_next') {
+    if (screenTimeDayMode !== 'today') {
+      screenTimeDayMode = 'today';
+      soundFX.play('tap');
+      requestFrame();
+    }
   } else if (id === 'st_reset_today') {
     soundFX.play('tap');
     ipcRenderer.invoke('reset-screentime').then(res => {
@@ -4617,6 +4643,7 @@ function computeDynamicActive(s) {
 
   if (s.isDraggingOver || s.isDraggingVolume || s.isDraggingHomeVolume || s.shelfDragCandidate) return true;
   if (s.powerPopupActive) return true;
+  if (s.startupIntroActive) return true;
 
   return false;
 }
@@ -4747,7 +4774,8 @@ function getDynamicStateSnapshot(nowMs) {
     isDraggingHomeVolume: Boolean(isDraggingHomeVolume),
     shelfDragCandidate: Boolean(shelfDragCandidate),
     powerPopupActive: Boolean(powerPopup && powerPopup.until > now && (now - powerPopup.startedAt) < 600),
-    powerPopupUntil: powerPopup ? powerPopup.until : 0
+    powerPopupUntil: powerPopup ? powerPopup.until : 0,
+    startupIntroActive: Boolean(startupIntroActive)
   };
 }
 
@@ -5827,6 +5855,137 @@ function render() {
   if (window.__dwOnboardingActive) {
     hideNotesDocOverlay();
     return;
+  }
+
+  if (startupIntroActive) {
+    hideNotesDocOverlay();
+    const elapsed = performance.now() - startupIntroStartedAt;
+    const enterDur = 420;
+    const holdEnd = 1220;
+    const flyDur = 820;
+    const settleDur = 140;
+    const totalDur = holdEnd + flyDur + settleDur;
+
+    if (elapsed >= totalDur) {
+      startupIntroActive = false;
+      ipcRenderer.send('set-startup-intro-fullscreen', false);
+      requestFrame();
+      // Fall through to render resting pill at exact same pixel coords
+    } else {
+      const targetW = getTargetRestingWidth();
+      const targetH = UI.COMPACT_H;
+      const isNotchMode = displayMode === 'notch';
+      const targetTopY = isNotchMode ? 0 : 8;
+      const targetRad = UI.COMPACT_RADIUS;
+
+      const greetName = (userName || startupIntroUserName || '').trim();
+      const greetStr = greetName ? `hello ${greetName}` : 'hello';
+      ctx.font = '600 18px "Segoe UI Variable Display", -apple-system, Inter, sans-serif';
+      const startW = Math.max(204, Math.ceil(ctx.measureText(greetStr).width) + 64);
+      const startH = 52;
+      const startRad = 26;
+      const centerX = window.innerWidth / 2;
+      const startY = Math.round((window.innerHeight - startH) / 2);
+
+      let curW = startW;
+      let curH = startH;
+      let curY = startY;
+      let curRad = startRad;
+      let blobAlpha = 1.0;
+      let greetAlpha = 1.0;
+      let greetShiftY = 0;
+      let restPreviewAlpha = 0.0;
+      let topCornerRad = startRad;
+      let notchEar = 0;
+
+      if (elapsed < enterDur) {
+        const t = Math.max(0, Math.min(1, elapsed / enterDur));
+        const back = easeOutBack(t, 0.72);
+        const scale = 0.78 + 0.22 * back;
+        curW = startW * scale;
+        curH = startH * scale;
+        curY = Math.round(window.innerHeight / 2 - curH / 2);
+        curRad = curH / 2;
+        topCornerRad = curRad;
+        blobAlpha = Math.min(1, t / 0.55);
+        greetAlpha = Math.max(0, Math.min(1, (t - 0.12) / 0.65));
+        greetShiftY = (1 - Math.pow(1 - t, 3)) * 0 + (1 - greetAlpha) * 6;
+      } else if (elapsed < holdEnd) {
+        curW = startW;
+        curH = startH;
+        curY = startY;
+        curRad = startRad;
+        topCornerRad = startRad;
+      } else if (elapsed < holdEnd + flyDur) {
+        const raw = Math.max(0, Math.min(1, (elapsed - holdEnd) / flyDur));
+        // Smooth S-curve quintic ease (zero jerk at liftoff and arrival)
+        const ease = raw < 0.5
+          ? 16 * Math.pow(raw, 5)
+          : 1 - Math.pow(-2 * raw + 2, 5) / 2;
+        // Subtle aerodynamic stretch mid-flight
+        const flightArc = Math.sin(raw * Math.PI);
+        curY = startY + (targetTopY - startY) * ease;
+        curW = startW + (targetW - startW) * ease - flightArc * 10;
+        curH = startH + (targetH - startH) * ease + flightArc * 3;
+        curRad = startRad + (targetRad - startRad) * ease;
+        if (isNotchMode) {
+          const topT = Math.max(0, Math.min(1, (raw - 0.62) / 0.38));
+          const topEase = topT * topT * (3 - 2 * topT);
+          topCornerRad = curRad * (1 - topEase);
+          notchEar = 10 * topEase;
+        } else {
+          topCornerRad = curRad;
+        }
+        greetAlpha = Math.max(0, 1 - raw / 0.34);
+        greetShiftY = -raw * 8;
+        restPreviewAlpha = Math.max(0, Math.min(1, (raw - 0.68) / 0.32));
+      } else {
+        curW = targetW;
+        curH = targetH;
+        curY = targetTopY;
+        curRad = targetRad;
+        topCornerRad = isNotchMode ? 0 : targetRad;
+        notchEar = isNotchMode ? 10 : 0;
+        greetAlpha = 0;
+        restPreviewAlpha = 1.0;
+      }
+
+      const curX = centerX - curW / 2;
+      ctx.save();
+      ctx.globalAlpha = blobAlpha;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetY = 8;
+      if (isNotchMode && notchEar > 0.1 && curY <= 1.0) {
+        buildCapsulePath(ctx, curX, curY, curW, curH, curRad, true, notchEar);
+      } else {
+        ctx.beginPath();
+        ctx.roundRect(curX, curY, curW, curH, [topCornerRad, topCornerRad, curRad, curRad]);
+      }
+      ctx.fillStyle = '#060608';
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)';
+      ctx.stroke();
+
+      if (greetAlpha > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = blobAlpha * greetAlpha;
+        ctx.font = '600 18px "Segoe UI Variable Display", -apple-system, Inter, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(greetStr, centerX, curY + curH / 2 + greetShiftY);
+        ctx.restore();
+      }
+
+      if (restPreviewAlpha > 0.01) {
+        renderRestingPill(curX, curY, curW, curH, blobAlpha * restPreviewAlpha);
+      }
+      ctx.restore();
+      return;
+    }
   }
 
   if (gameModeEnabled && isGameModeFullscreen && !gameModeOpenedAnyway && !pendingPrompt) {
@@ -6937,71 +7096,111 @@ function renderRestingPill(x, y, w, h, alpha) {
     const cy = y + h / 2;
 
     if (metrics.length > 0) {
-      let curX = x + 13;
-      metrics.forEach((m, idx) => {
-        if (idx > 0) curX += 8;
-        if (m === 'battery') {
-          const dim = drawBatteryIndicator(ctx, curX, cy, batteryState, {
-            radius: 4.0,
-            showText: true,
-            font: '600 10.5px "Segoe UI Variable Text", Inter, sans-serif',
-            textColor: batteryState.lowPowerMode ? '#fcd34d' : '#e4e4e7',
-            alpha,
-            isHovered: isRestingHomeHov
-          });
-          curX += dim.width;
-        } else {
-          let iconKind = m;
-          let col = '#38bdf8';
-          let valText = '0%';
-          if (m === 'cpu') {
-            const v = Math.max(0, Math.min(100, Math.round((systemResources && systemResources.cpu) || 0)));
-            col = v > 80 ? '#f87171' : (v > 55 ? '#fbbf24' : '#38bdf8');
-            valText = `${v}%`;
-          } else if (m === 'ram') {
-            const v = Math.max(0, Math.min(100, Math.round((systemResources && systemResources.ramPct) || 0)));
-            col = '#a78bfa';
-            valText = `${v}%`;
-          } else if (m === 'gpu') {
-            const v = Math.max(0, Math.min(100, Math.round((systemResources && systemResources.gpu) || 0)));
-            col = '#34d399';
-            valText = `${v}%`;
-          } else if (m === 'net') {
-            iconKind = 'wifi';
-            col = '#fbbf24';
-            valText = formatNetSpeed(systemResources && systemResources.netDownKbps);
+      const activeProjsNow = getActiveProjects().filter(p => ['running', 'thinking', 'waiting'].includes(p.status));
+      const hasExternalActivity = Boolean(
+        activeProjsNow.length > 0 ||
+        pendingPrompt !== null ||
+        timerRunning ||
+        focusRunning ||
+        stopwatchRunning ||
+        hasActiveCall()
+      );
+
+      const drawMetricList = (startX) => {
+        let curX = startX;
+        metrics.forEach((m, idx) => {
+          if (idx > 0) curX += 8;
+          if (m === 'battery') {
+            const dim = drawBatteryIndicator(ctx, curX, cy, batteryState, {
+              radius: 4.0,
+              showText: true,
+              font: '600 10.5px "Segoe UI Variable Text", Inter, sans-serif',
+              textColor: batteryState.lowPowerMode ? '#fcd34d' : '#e4e4e7',
+              alpha,
+              isHovered: isRestingHomeHov
+            });
+            curX += dim.width;
+          } else {
+            let iconKind = m;
+            let col = '#38bdf8';
+            let valText = '0%';
+            if (m === 'cpu') {
+              const v = Math.max(0, Math.min(100, Math.round((systemResources && systemResources.cpu) || 0)));
+              col = v > 80 ? '#f87171' : (v > 55 ? '#fbbf24' : '#38bdf8');
+              valText = `${v}%`;
+            } else if (m === 'ram') {
+              const v = Math.max(0, Math.min(100, Math.round((systemResources && systemResources.ramPct) || 0)));
+              col = '#a78bfa';
+              valText = `${v}%`;
+            } else if (m === 'gpu') {
+              const v = Math.max(0, Math.min(100, Math.round((systemResources && systemResources.gpu) || 0)));
+              col = '#34d399';
+              valText = `${v}%`;
+            } else if (m === 'net') {
+              iconKind = 'wifi';
+              col = '#fbbf24';
+              valText = formatNetSpeed(systemResources && systemResources.netDownKbps);
+            }
+            drawResBadgeIcon(iconKind, curX + 4.5, cy, col);
+            ctx.save();
+            ctx.font = '600 10.5px "Segoe UI Variable Text", Inter, sans-serif';
+            ctx.fillStyle = '#cbd5e1';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(valText, curX + 12, cy + 0.5);
+            const tw = ctx.measureText(valText).width;
+            ctx.restore();
+            curX += 12 + tw;
           }
-          drawResBadgeIcon(iconKind, curX + 4.5, cy, col);
-          ctx.save();
-          ctx.font = '600 10.5px "Segoe UI Variable Text", Inter, sans-serif';
-          ctx.fillStyle = '#cbd5e1';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(valText, curX + 12, cy + 0.5);
-          const tw = ctx.measureText(valText).width;
-          ctx.restore();
-          curX += 12 + tw;
-        }
-      });
+        });
+        return curX;
+      };
 
-      // Subtle vertical divider between metrics and clock
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(curX + 7.5, cy - 5);
-      ctx.lineTo(curX + 7.5, cy + 5);
-      ctx.stroke();
-      ctx.restore();
+      if (hasExternalActivity) {
+        // External activity active -> Clock on left, Stats on right of clock
+        drawRollingTime(ctx, 'resting_pill_clock', timeStr, x + 13, cy, {
+          font: '600 12px "Segoe UI Variable Display", Inter, sans-serif',
+          fillStyle: '#f4f4f5',
+          align: 'left',
+          baseline: 'middle',
+          isHovered: isRestingHomeHov,
+          alpha
+        });
+        ctx.save();
+        ctx.font = '600 12px "Segoe UI Variable Display", Inter, sans-serif';
+        const clockW = Math.ceil(ctx.measureText(timeStr).width);
+        const divX = x + 13 + clockW + 7.5;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(divX, cy - 5);
+        ctx.lineTo(divX, cy + 5);
+        ctx.stroke();
+        ctx.restore();
 
-      drawRollingTime(ctx, 'resting_pill_clock', timeStr, x + w - 13, cy, {
-        font: '600 12px "Segoe UI Variable Display", Inter, sans-serif',
-        fillStyle: '#f4f4f5',
-        align: 'right',
-        baseline: 'middle',
-        isHovered: isRestingHomeHov,
-        alpha
-      });
+        drawMetricList(divX + 7.5);
+      } else {
+        const endX = drawMetricList(x + 13);
+
+        // Subtle vertical divider between metrics and clock
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(endX + 7.5, cy - 5);
+        ctx.lineTo(endX + 7.5, cy + 5);
+        ctx.stroke();
+        ctx.restore();
+
+        drawRollingTime(ctx, 'resting_pill_clock', timeStr, x + w - 13, cy, {
+          font: '600 12px "Segoe UI Variable Display", Inter, sans-serif',
+          fillStyle: '#f4f4f5',
+          align: 'right',
+          baseline: 'middle',
+          isHovered: isRestingHomeHov,
+          alpha
+        });
+      }
     } else {
       // Minimalist centered clock with mechanical rolling tumbler lock animation
       drawRollingTime(ctx, 'resting_pill_clock', timeStr, x + w / 2, cy, {
@@ -12641,37 +12840,99 @@ function getScreenTimeAppIcon(dataUrl) {
   return (img.complete && img.naturalWidth > 0) ? img : null;
 }
 
+let screenTimeDayMode = 'today';
+
 function renderScreenTimeView(x, y, w, h) {
   const topY = y + 34;
   const contentX = x + 18;
   const contentW = w - 36;
-  const st = screenTimeData || { totalSeconds: 0, apps: [], hourly: [], categories: [] };
+  const rawSt = screenTimeData || { totalSeconds: 0, apps: [], hourly: [], categories: [] };
+  const isYesterday = screenTimeDayMode === 'yesterday';
+  const st = isYesterday
+    ? (rawSt.yesterday || { totalSeconds: 0, apps: [], hourly: [], categories: [] })
+    : rawSt;
   const apps = Array.isArray(st.apps) ? st.apps.slice(0, 4) : [];
   const hourly = Array.isArray(st.hourly) && st.hourly.length === 24 ? st.hourly : new Array(24).fill(0);
   const cats = Array.isArray(st.categories) ? st.categories : [];
 
-  // Header: iOS Screen Time label + Reset button
+  // Header: Screen Time label + Day Switcher (< / >) + Reset button (Today only)
+  const navBtnW = 20;
+  const navBtnH = 18;
+  const navY = topY - 3;
+  const prevX = contentX;
+  const isPrevDisabled = isYesterday;
+  const isPrevHov = !isPrevDisabled && hoveredButtonId === 'st_day_prev';
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(prevX, navY, navBtnW, navBtnH, 5);
+  ctx.fillStyle = isPrevDisabled
+    ? 'rgba(255, 255, 255, 0.03)'
+    : (isPrevHov ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.07)');
+  ctx.fill();
+  ctx.strokeStyle = isPrevDisabled ? 'rgba(255, 255, 255, 0.22)' : (isPrevHov ? '#ffffff' : '#cbd5e1');
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(prevX + 12, navY + 5);
+  ctx.lineTo(prevX + 8, navY + 9);
+  ctx.lineTo(prevX + 12, navY + 13);
+  ctx.stroke();
+  ctx.restore();
+  if (!isPrevDisabled) {
+    interactiveButtons.push({ id: 'st_day_prev', x: prevX - 2, y: navY - 2, w: navBtnW + 4, h: navBtnH + 4 });
+  }
+
+  const labelText = isYesterday ? 'SCREEN TIME • YESTERDAY' : 'SCREEN TIME • TODAY';
   ctx.font = '600 10px "Segoe UI Variable Text", Inter, sans-serif';
-  ctx.fillStyle = '#94a3b8';
+  ctx.fillStyle = isYesterday ? '#38bdf8' : '#94a3b8';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText('SCREEN TIME • TODAY', contentX, topY);
+  const labelX = prevX + navBtnW + 8;
+  ctx.fillText(labelText, labelX, topY);
+  const labelW = Math.ceil(ctx.measureText(labelText).width);
 
-  const rstW = 52;
-  const rstH = 20;
-  const rstX = contentX + contentW - rstW;
-  const rstY = topY - 2;
-  const isRstHov = hoveredButtonId === 'st_reset_today';
+  const nextX = labelX + labelW + 8;
+  const isNextDisabled = !isYesterday;
+  const isNextHov = !isNextDisabled && hoveredButtonId === 'st_day_next';
+  ctx.save();
   ctx.beginPath();
-  ctx.roundRect(rstX, rstY, rstW, rstH, 10);
-  ctx.fillStyle = isRstHov ? 'rgba(239, 68, 68, 0.24)' : 'rgba(255, 255, 255, 0.07)';
+  ctx.roundRect(nextX, navY, navBtnW, navBtnH, 5);
+  ctx.fillStyle = isNextDisabled
+    ? 'rgba(255, 255, 255, 0.03)'
+    : (isNextHov ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.07)');
   ctx.fill();
-  ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
-  ctx.fillStyle = isRstHov ? '#fca5a5' : '#cbd5e1';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('Reset', rstX + rstW / 2, rstY + rstH / 2 + 0.5);
-  interactiveButtons.push({ id: 'st_reset_today', x: rstX, y: rstY, w: rstW, h: rstH });
+  ctx.strokeStyle = isNextDisabled ? 'rgba(255, 255, 255, 0.22)' : (isNextHov ? '#ffffff' : '#cbd5e1');
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(nextX + 8, navY + 5);
+  ctx.lineTo(nextX + 12, navY + 9);
+  ctx.lineTo(nextX + 8, navY + 13);
+  ctx.stroke();
+  ctx.restore();
+  if (!isNextDisabled) {
+    interactiveButtons.push({ id: 'st_day_next', x: nextX - 2, y: navY - 2, w: navBtnW + 4, h: navBtnH + 4 });
+  }
+
+  if (!isYesterday) {
+    const rstW = 52;
+    const rstH = 20;
+    const rstX = contentX + contentW - rstW;
+    const rstY = topY - 3;
+    const isRstHov = hoveredButtonId === 'st_reset_today';
+    ctx.beginPath();
+    ctx.roundRect(rstX, rstY, rstW, rstH, 6);
+    ctx.fillStyle = isRstHov ? 'rgba(239, 68, 68, 0.24)' : 'rgba(255, 255, 255, 0.07)';
+    ctx.fill();
+    ctx.font = '600 9.5px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.fillStyle = isRstHov ? '#fca5a5' : '#cbd5e1';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Reset', rstX + rstW / 2, rstY + rstH / 2 + 0.5);
+    interactiveButtons.push({ id: 'st_reset_today', x: rstX, y: rstY, w: rstW, h: rstH });
+  }
 
   // Two-column iPhone Screen Time layout: Left = Total + 24-Hour Bar Chart + Categories, Right = Most Used Apps Card
   const bodyY = topY + 18;
@@ -12800,7 +13061,11 @@ function renderScreenTimeView(x, y, w, h) {
     ctx.fillStyle = '#71717a';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Tracking active apps (pauses when AFK)...', rightX + rightW / 2, bodyY + cardH / 2 + 6);
+    ctx.fillText(
+      isYesterday ? 'No activity recorded yesterday' : 'Tracking active apps (pauses when AFK)...',
+      rightX + rightW / 2,
+      bodyY + cardH / 2 + 6
+    );
     ctx.restore();
     return;
   }

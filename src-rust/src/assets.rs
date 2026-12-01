@@ -50,23 +50,38 @@ pub fn get_asset(raw_path: &str) -> Option<Asset> {
                 mime: "font/ttf",
             })
         }
-        "antigravity_logo.png" => Some(Asset {
+        "antigravity_logo.png"
+        | "assets/antigravity_logo.png"
+        | "src/renderer/antigravity_logo.png"
+        | "src/renderer/assets/antigravity_logo.png" => Some(Asset {
             bytes: include_bytes!("../../src/renderer/assets/antigravity_logo.png"),
             mime: "image/png",
         }),
-        "claude_code_logo.svg" => Some(Asset {
+        "claude_code_logo.svg"
+        | "assets/claude_code_logo.svg"
+        | "src/renderer/claude_code_logo.svg"
+        | "src/renderer/assets/claude_code_logo.svg" => Some(Asset {
             bytes: include_bytes!("../../src/renderer/assets/claude_code_logo.svg"),
             mime: "image/svg+xml; charset=utf-8",
         }),
-        "codex_logo.svg" => Some(Asset {
+        "codex_logo.svg"
+        | "assets/codex_logo.svg"
+        | "src/renderer/codex_logo.svg"
+        | "src/renderer/assets/codex_logo.svg" => Some(Asset {
             bytes: include_bytes!("../../src/renderer/assets/codex_logo.svg"),
             mime: "image/svg+xml; charset=utf-8",
         }),
-        "app_icon.png" => Some(Asset {
+        "app_icon.png"
+        | "assets/app_icon.png"
+        | "src/renderer/app_icon.png"
+        | "src/renderer/assets/app_icon.png" => Some(Asset {
             bytes: APP_ICON_PNG,
             mime: "image/png",
         }),
-        "app_icon.ico" => Some(Asset {
+        "app_icon.ico"
+        | "assets/app_icon.ico"
+        | "src/renderer/app_icon.ico"
+        | "src/renderer/assets/app_icon.ico" => Some(Asset {
             bytes: APP_ICON_ICO,
             mime: "image/x-icon",
         }),

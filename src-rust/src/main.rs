@@ -160,6 +160,7 @@ enum UserEvent {
     SetIgnoreCursor(bool),
     SetOverlayVisible(bool),
     SetOnboardingFullscreen(bool),
+    SetStartupIntroFullscreen(bool),
     TriggerOnboarding,
     Hook(HookEvent),
     FullscreenChanged(bool),
@@ -368,9 +369,9 @@ fn build_settings_window(
     init_state_js: &str,
 ) -> Option<(Window, WebView)> {
     let mut wb = WindowBuilder::new()
-        .with_title("Settings & Preferences — Dynamic Windows")
-        .with_inner_size(LogicalSize::new(780.0, 580.0))
-        .with_min_inner_size(LogicalSize::new(680.0, 500.0))
+        .with_title("Settings")
+        .with_inner_size(LogicalSize::new(820.0, 620.0))
+        .with_min_inner_size(LogicalSize::new(700.0, 520.0))
         .with_visible(true);
 
     if let Some((rgba, w, h)) = decode_app_icon_rgba() {
@@ -1171,6 +1172,10 @@ fn handle_ipc_message(
             let full = arg0.as_bool().unwrap_or(false);
             let _ = proxy.send_event(UserEvent::SetOnboardingFullscreen(full));
         }
+        "set-startup-intro-fullscreen" => {
+            let full = arg0.as_bool().unwrap_or(false);
+            let _ = proxy.send_event(UserEvent::SetStartupIntroFullscreen(full));
+        }
         "trigger-first-time-onboarding" => {
             let _ = proxy.send_event(UserEvent::TriggerOnboarding);
         }
@@ -1739,6 +1744,9 @@ fn main() {
     let cfg_mgr = ConfigManager::new();
     let initial_game_mode = cfg_mgr.get_bool("gameMode", true);
     let initial_suppress_toasts = cfg_mgr.get_bool("suppressWindowsToasts", false);
+    let initial_user_name = cfg_mgr.get_str("userName", "");
+    let initial_display_mode = cfg_mgr.get_str("displayMode", "island");
+    let initial_onboarding_done = cfg_mgr.get_bool("onboardingCompleted", true);
     let hooks_port = cfg_mgr
         .get("hooksPort")
         .and_then(|v| v.as_u64())
@@ -1787,27 +1795,41 @@ fn main() {
     let _ = std::fs::create_dir_all(&wv2_dir);
     let mut web_ctx = WebContext::new(Some(wv2_dir));
 
-    // Calculate centered top-of-screen physical coordinates
-    let (init_x, init_scale) = if let Some(mon) = event_loop.primary_monitor() {
-        let size = mon.size();
-        let pos = mon.position();
-        let scale = mon.scale_factor();
-        let phys_w = (ISLAND_W * scale).round() as i32;
-        (pos.x + (size.width as i32 - phys_w) / 2, scale)
-    } else {
-        (440, 1.0)
-    };
+    // Calculate centered top-of-screen or fullscreen startup-intro coordinates
+    let (init_x, init_y, init_phys_w, init_phys_h, init_scale) =
+        if let Some(mon) = event_loop.primary_monitor() {
+            let size = mon.size();
+            let pos = mon.position();
+            let scale = mon.scale_factor();
+            if initial_onboarding_done {
+                (pos.x, pos.y, size.width, size.height, scale)
+            } else {
+                let phys_w = (ISLAND_W * scale).round() as u32;
+                let phys_h = (ISLAND_H * scale).round() as u32;
+                let cx = pos.x + (size.width as i32 - phys_w as i32) / 2;
+                (cx, pos.y, phys_w, phys_h, scale)
+            }
+        } else {
+            (440, 0, ISLAND_W as u32, ISLAND_H as u32, 1.0)
+        };
     *overlay_scale.lock().unwrap() = init_scale;
 
+    let init_state_json = json!({
+        "gameMode": { "enabled": initial_game_mode, "isFullscreen": false },
+        "dropzoneFiles": [],
+        "userName": initial_user_name,
+        "displayMode": initial_display_mode,
+        "startupIntro": initial_onboarding_done
+    });
     let init_state_js = format!(
-        "window.__DW_INIT_STATE__ = {{ gameMode: {{ enabled: {}, isFullscreen: false }}, dropzoneFiles: [] }};",
-        if initial_game_mode { "true" } else { "false" }
+        "window.__DW_INIT_STATE__ = {};",
+        serde_json::to_string(&init_state_json).unwrap_or_else(|_| "{}".into())
     );
 
     let island_window = WindowBuilder::new()
         .with_title("Dynamic Windows")
-        .with_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H))
-        .with_position(PhysicalPosition::new(init_x, 0))
+        .with_inner_size(tao::dpi::PhysicalSize::new(init_phys_w, init_phys_h))
+        .with_position(PhysicalPosition::new(init_x, init_y))
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top(true)
@@ -1879,8 +1901,7 @@ fn main() {
         None,
     );
     let item_dropzone = MenuItem::with_id("tray_dropzone", "Open Drop Zone Folder", true, None);
-    let item_settings =
-        MenuItem::with_id("tray_settings", "Settings & Preferences...", true, None);
+    let item_settings = MenuItem::with_id("tray_settings", "Settings...", true, None);
     let item_exit = MenuItem::with_id("tray_exit", "Exit Dynamic Windows", true, None);
     let _ = tray_menu.append_items(&[
         &item_game_mode,
@@ -2436,6 +2457,30 @@ fn main() {
                         island_window.set_visible(true);
                         island_window.set_always_on_top(true);
                         island_window.set_focus();
+                    } else {
+                        if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
+                            let sz = mon.size();
+                            let pos = mon.position();
+                            let scale = mon.scale_factor();
+                            let phys_w = (ISLAND_W * scale).round() as i32;
+                            let cx = pos.x + (sz.width as i32 - phys_w) / 2;
+                            island_window.set_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H));
+                            island_window.set_outer_position(PhysicalPosition::new(cx, pos.y));
+                        }
+                    }
+                }
+                UserEvent::SetStartupIntroFullscreen(full) => {
+                    if full {
+                        if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
+                            let sz = mon.size();
+                            let pos = mon.position();
+                            island_window.set_outer_position(pos);
+                            island_window.set_inner_size(sz);
+                        }
+                        state.ignore_mouse.store(true, Ordering::SeqCst);
+                        let _ = island_window.set_ignore_cursor_events(true);
+                        island_window.set_visible(true);
+                        island_window.set_always_on_top(true);
                     } else {
                         if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
                             let sz = mon.size();

@@ -60,6 +60,43 @@ fn local_date_and_hour() -> (String, usize) {
     }
 }
 
+fn days_in_month(y: i32, m: i32) -> i32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+fn prev_date_key(date_key: &str) -> String {
+    let parts: Vec<i32> = date_key
+        .split('-')
+        .filter_map(|p| p.parse::<i32>().ok())
+        .collect();
+    if parts.len() != 3 {
+        return String::new();
+    }
+    let (mut y, mut m, mut d) = (parts[0], parts[1], parts[2]);
+    if d > 1 {
+        d -= 1;
+    } else if m > 1 {
+        m -= 1;
+        d = days_in_month(y, m);
+    } else {
+        y -= 1;
+        m = 12;
+        d = 31;
+    }
+    format!("{:04}-{:02}-{:02}", y, m, d)
+}
+
 fn is_user_idle_60s() -> bool {
     unsafe {
         let mut lii = LASTINPUTINFO {
@@ -1124,45 +1161,67 @@ pub struct ScreenTimeMonitor {
     app_icons: HashMap<String, String>,
     app_icon_tried: HashSet<String>,
     hourly_seconds: [u64; 24],
+    history: HashMap<String, (HashMap<String, u64>, [u64; 24])>,
     dirty_ticks: u32,
     backfill_done: bool,
 }
 
 impl ScreenTimeMonitor {
+    fn parse_day_obj(v: &Value) -> (HashMap<String, u64>, [u64; 24]) {
+        let mut apps = HashMap::new();
+        let mut hourly = [0u64; 24];
+        if let Some(obj) = v.get("apps").and_then(|a| a.as_object()) {
+            for (k, val) in obj {
+                if let Some(sec) = val.as_u64() {
+                    if let Some(clean) = friendly_app_name(k) {
+                        *apps.entry(clean).or_insert(0) += sec;
+                    }
+                }
+            }
+        }
+        if let Some(arr) = v.get("hourly").and_then(|h| h.as_array()) {
+            for (i, val) in arr.iter().enumerate().take(24) {
+                if let Some(sec) = val.as_u64() {
+                    hourly[i] = sec;
+                }
+            }
+        }
+        (apps, hourly)
+    }
+
     pub fn new(data_dir: PathBuf) -> Self {
         let file_path = data_dir.join("screentime.json");
         let (today, _) = local_date_and_hour();
         let mut app_seconds = HashMap::new();
         let mut app_exe_paths = HashMap::new();
         let mut hourly_seconds = [0u64; 24];
+        let mut history: HashMap<String, (HashMap<String, u64>, [u64; 24])> = HashMap::new();
         if let Ok(raw) = fs::read_to_string(&file_path) {
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                if v.get("date").and_then(|d| d.as_str()) == Some(today.as_str()) {
-                    if let Some(obj) = v.get("apps").and_then(|a| a.as_object()) {
-                        for (k, val) in obj {
-                            if let Some(sec) = val.as_u64() {
-                                if let Some(clean) = friendly_app_name(k) {
-                                    *app_seconds.entry(clean).or_insert(0) += sec;
-                                }
+                if let Some(hist_obj) = v.get("history").and_then(|h| h.as_object()) {
+                    for (dk, dv) in hist_obj {
+                        let parsed = Self::parse_day_obj(dv);
+                        if !parsed.0.is_empty() {
+                            history.insert(dk.clone(), parsed);
+                        }
+                    }
+                }
+                if let Some(paths) = v.get("exePaths").and_then(|p| p.as_object()) {
+                    for (k, val) in paths {
+                        if let Some(p) = val.as_str() {
+                            if let Some(clean) = friendly_app_name(k) {
+                                app_exe_paths.insert(clean, p.to_string());
                             }
                         }
                     }
-                    if let Some(paths) = v.get("exePaths").and_then(|p| p.as_object()) {
-                        for (k, val) in paths {
-                            if let Some(p) = val.as_str() {
-                                if let Some(clean) = friendly_app_name(k) {
-                                    app_exe_paths.insert(clean, p.to_string());
-                                }
-                            }
-                        }
-                    }
-                    if let Some(arr) = v.get("hourly").and_then(|h| h.as_array()) {
-                        for (i, val) in arr.iter().enumerate().take(24) {
-                            if let Some(sec) = val.as_u64() {
-                                hourly_seconds[i] = sec;
-                            }
-                        }
-                    }
+                }
+                let saved_date = v.get("date").and_then(|d| d.as_str()).unwrap_or("");
+                let (parsed_apps, parsed_hourly) = Self::parse_day_obj(&v);
+                if saved_date == today.as_str() {
+                    app_seconds = parsed_apps;
+                    hourly_seconds = parsed_hourly;
+                } else if !saved_date.is_empty() && !parsed_apps.is_empty() {
+                    history.insert(saved_date.to_string(), (parsed_apps, parsed_hourly));
                 }
             }
         }
@@ -1174,6 +1233,7 @@ impl ScreenTimeMonitor {
             app_icons: HashMap::new(),
             app_icon_tried: HashSet::new(),
             hourly_seconds,
+            history,
             dirty_ticks: 0,
             backfill_done: false,
         }
@@ -1184,13 +1244,16 @@ impl ScreenTimeMonitor {
             return;
         }
         self.backfill_done = true;
-        let mut list: Vec<(String, u64)> = self
-            .app_seconds
-            .iter()
-            .map(|(k, v)| (k.clone(), *v))
-            .collect();
+        let mut combined: HashMap<String, u64> = self.app_seconds.clone();
+        let ykey = prev_date_key(&self.date_key);
+        if let Some((yapps, _)) = self.history.get(&ykey) {
+            for (k, v) in yapps {
+                *combined.entry(k.clone()).or_insert(0) += *v;
+            }
+        }
+        let mut list: Vec<(String, u64)> = combined.into_iter().collect();
         list.sort_by(|a, b| b.1.cmp(&a.1));
-        for (app, _) in list.into_iter().take(10) {
+        for (app, _) in list.into_iter().take(12) {
             if self.app_icons.contains_key(&app) || self.app_icons.len() >= 32 {
                 continue;
             }
@@ -1250,11 +1313,25 @@ impl ScreenTimeMonitor {
         self.backfill_missing_icons();
         let (today, hour) = local_date_and_hour();
         if today != self.date_key {
+            if !self.app_seconds.is_empty() {
+                self.history.insert(
+                    self.date_key.clone(),
+                    (self.app_seconds.clone(), self.hourly_seconds),
+                );
+                // Retain only the 7 most recent days in history
+                if self.history.len() > 7 {
+                    let mut keys: Vec<String> = self.history.keys().cloned().collect();
+                    keys.sort();
+                    while keys.len() > 7 {
+                        if let Some(oldest) = keys.first().cloned() {
+                            self.history.remove(&oldest);
+                            keys.remove(0);
+                        }
+                    }
+                }
+            }
             self.date_key = today;
             self.app_seconds.clear();
-            self.app_exe_paths.clear();
-            self.app_icons.clear();
-            self.app_icon_tried.clear();
             self.hourly_seconds = [0u64; 24];
             self.save();
         }
@@ -1298,25 +1375,41 @@ impl ScreenTimeMonitor {
     }
 
     pub fn save(&self) {
+        let mut hist_map = serde_json::Map::new();
+        for (dk, (apps, hourly)) in &self.history {
+            hist_map.insert(
+                dk.clone(),
+                json!({
+                    "apps": apps,
+                    "hourly": hourly.to_vec()
+                }),
+            );
+        }
         let _ = fs::write(
             &self.file_path,
             serde_json::to_string_pretty(&json!({
                 "date": self.date_key,
                 "apps": self.app_seconds,
                 "exePaths": self.app_exe_paths,
-                "hourly": self.hourly_seconds.to_vec()
+                "hourly": self.hourly_seconds.to_vec(),
+                "history": Value::Object(hist_map)
             }))
             .unwrap_or_default(),
         );
     }
 
-    pub fn to_json(&self) -> Value {
-        let mut list: Vec<(&String, &u64)> = self.app_seconds.iter().collect();
+    fn build_day_json(
+        &self,
+        date_key: &str,
+        apps_map: &HashMap<String, u64>,
+        hourly: &[u64; 24],
+    ) -> Value {
+        let mut list: Vec<(&String, &u64)> = apps_map.iter().collect();
         list.sort_by(|a, b| b.1.cmp(a.1));
-        let total: u64 = self.app_seconds.values().sum();
+        let total: u64 = apps_map.values().sum();
 
         let mut cat_totals: HashMap<&'static str, u64> = HashMap::new();
-        for (name, sec) in &self.app_seconds {
+        for (name, sec) in apps_map {
             *cat_totals.entry(categorize_app(name)).or_insert(0) += *sec;
         }
         let mut cats: Vec<Value> = cat_totals
@@ -1344,12 +1437,27 @@ impl ScreenTimeMonitor {
             .collect();
 
         json!({
-            "date": self.date_key,
+            "date": date_key,
             "totalSeconds": total,
-            "hourly": self.hourly_seconds.to_vec(),
+            "hourly": hourly.to_vec(),
             "categories": cats,
             "apps": top
         })
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut today_val =
+            self.build_day_json(&self.date_key, &self.app_seconds, &self.hourly_seconds);
+        let ykey = prev_date_key(&self.date_key);
+        let y_val = if let Some((yapps, yhourly)) = self.history.get(&ykey) {
+            self.build_day_json(&ykey, yapps, yhourly)
+        } else {
+            self.build_day_json(&ykey, &HashMap::new(), &[0u64; 24])
+        };
+        if let Some(obj) = today_val.as_object_mut() {
+            obj.insert("yesterday".to_string(), y_val);
+        }
+        today_val
     }
 }
 

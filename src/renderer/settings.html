@@ -2,28 +2,34 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Settings & Preferences — Dynamic Windows</title>
+  <title>Settings</title>
   <style>
     :root {
       color-scheme: dark;
       --app-font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
-      --mac-bg: #1e1e1e;
-      --mac-sidebar: #252526;
-      --mac-card: rgba(255, 255, 255, 0.045);
-      --mac-card-border: rgba(255, 255, 255, 0.085);
-      --mac-divider: rgba(255, 255, 255, 0.07);
-      --mac-accent: #0a84ff;
-      --mac-accent-hover: #2191ff;
-      --mac-text: rgba(255, 255, 255, 0.92);
-      --mac-text-secondary: rgba(255, 255, 255, 0.54);
-      --mac-control-bg: rgba(255, 255, 255, 0.08);
-      --mac-control-hover: rgba(255, 255, 255, 0.13);
-      --mac-control-border: rgba(255, 255, 255, 0.10);
+      --surface-bg: #1a1a1c;
+      --sidebar-bg: #222225;
+      --card-bg: #252529;
+      --card-border: rgba(255, 255, 255, 0.09);
+      --divider: rgba(255, 255, 255, 0.065);
+      --accent: #0a84ff;
+      --accent-hover: #2191ff;
+      --text-primary: rgba(255, 255, 255, 0.93);
+      --text-secondary: rgba(255, 255, 255, 0.54);
+      --ctrl-bg: #2e2e33;
+      --ctrl-hover: #38383f;
+      --ctrl-border: rgba(255, 255, 255, 0.11);
+      --spring: cubic-bezier(0.22, 1.42, 0.36, 1);
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --lift-card: 0 6px 18px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.075);
+      --lift-ctrl: 0 3px 8px rgba(0, 0, 0, 0.32), 0 1px 1px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+      --lift-ctrl-hover: 0 5px 14px rgba(0, 0, 0, 0.40), 0 1px 2px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --press-ctrl: 0 1px 2px rgba(0, 0, 0, 0.48), inset 0 1px 2px rgba(0, 0, 0, 0.25);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      background-color: var(--mac-bg);
-      color: var(--mac-text);
+      background-color: var(--surface-bg);
+      color: var(--text-primary);
       font-family: var(--app-font-family);
       -webkit-font-smoothing: antialiased;
       user-select: none;
@@ -33,40 +39,40 @@
       overflow: hidden;
     }
 
-    /* macOS Overlay Dark Scrollbars */
+    /* Overlay Dark Scrollbars */
     ::-webkit-scrollbar {
-      width: 10px;
-      height: 10px;
+      width: 9px;
+      height: 9px;
     }
     ::-webkit-scrollbar-track {
       background: transparent;
     }
     ::-webkit-scrollbar-thumb {
-      background-color: rgba(255, 255, 255, 0.18);
-      border-radius: 999px;
-      border: 3px solid transparent;
+      background-color: rgba(255, 255, 255, 0.16);
+      border-radius: 5px;
+      border: 2.5px solid transparent;
       background-clip: content-box;
+      transition: background-color 160ms ease;
     }
     ::-webkit-scrollbar-thumb:hover {
-      background-color: rgba(255, 255, 255, 0.34);
-      border: 2px solid transparent;
-      background-clip: content-box;
+      background-color: rgba(255, 255, 255, 0.32);
     }
     ::-webkit-scrollbar-corner {
       background: transparent;
     }
 
-    /* macOS System Settings Sidebar */
+    /* Sidebar Navigation */
     .sidebar {
-      width: 224px;
+      width: 222px;
       flex-shrink: 0;
-      background: linear-gradient(180deg, #272729 0%, #222224 100%);
-      border-right: 1px solid rgba(255, 255, 255, 0.08);
+      background: linear-gradient(180deg, #252528 0%, #1f1f22 100%);
+      border-right: 1px solid rgba(255, 255, 255, 0.075);
       padding: 14px 10px 12px 10px;
       display: flex;
       flex-direction: column;
-      gap: 2px;
       overflow-y: auto;
+      z-index: 2;
+      box-shadow: 4px 0 16px rgba(0, 0, 0, 0.22);
     }
 
     .brand-header {
@@ -78,12 +84,6 @@
       margin-bottom: 8px;
     }
 
-    .brand-header img {
-      width: 26px;
-      height: 26px;
-      border-radius: 7px;
-    }
-
     .brand-title {
       font-size: 13px;
       font-weight: 600;
@@ -91,26 +91,60 @@
       letter-spacing: -0.15px;
     }
 
+    .nav-list {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    /* Sliding Floating Category Blob */
+    .nav-active-blob {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 34px;
+      border-radius: 5px;
+      background: linear-gradient(180deg, #1b8eff 0%, #0a84ff 100%);
+      box-shadow: 0 4px 12px rgba(10, 132, 255, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      pointer-events: none;
+      z-index: 0;
+      will-change: transform, height;
+      transition: transform 340ms cubic-bezier(0.22, 1.24, 0.36, 1),
+                  height 240ms var(--ease-out);
+    }
+
+    .nav-active-blob.stretching {
+      filter: brightness(1.06);
+    }
+
     .nav-item {
+      position: relative;
+      z-index: 1;
       display: flex;
       align-items: center;
       gap: 10px;
       padding: 6px 9px;
-      border-radius: 7px;
-      color: rgba(255, 255, 255, 0.82);
+      border-radius: 5px;
+      color: rgba(255, 255, 255, 0.80);
       font-size: 12.5px;
       font-weight: 500;
       cursor: pointer;
-      transition: background-color 140ms ease, color 140ms ease;
+      transition: background-color 150ms ease, color 160ms ease, transform 280ms var(--spring);
     }
 
-    .nav-item:hover {
-      background-color: rgba(255, 255, 255, 0.065);
+    .nav-item:hover:not(.active) {
+      background-color: rgba(255, 255, 255, 0.06);
       color: #ffffff;
     }
 
+    .nav-item:active {
+      transform: scale(0.965);
+    }
+
     .nav-item.active {
-      background-color: var(--mac-accent);
+      background-color: transparent;
       color: #ffffff;
       font-weight: 600;
     }
@@ -120,12 +154,12 @@
       align-items: center;
       gap: 10px;
       padding: 7px 9px;
-      border-radius: 7px;
+      border-radius: 5px;
       color: #ff6961;
       font-size: 12.5px;
       font-weight: 500;
       cursor: pointer;
-      transition: background-color 140ms ease, color 140ms ease;
+      transition: background-color 150ms ease, color 150ms ease, transform 280ms var(--spring);
     }
 
     .sidebar-exit-btn:hover {
@@ -133,18 +167,27 @@
       color: #ff453a;
     }
 
-    /* macOS Colored Squircle Icon Badges in Sidebar */
+    .sidebar-exit-btn:active {
+      transform: scale(0.96);
+    }
+
+    /* Colored Squircle Icon Badges in Sidebar */
     .nav-icon {
       width: 22px;
       height: 22px;
-      border-radius: 6px;
+      border-radius: 5px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
       background-color: #636366;
       color: #ffffff;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.28);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 4px rgba(0, 0, 0, 0.30);
+      transition: transform 280ms var(--spring);
+    }
+
+    .nav-item:hover .nav-icon {
+      transform: scale(1.06);
     }
 
     .nav-item[data-page="general"] .nav-icon { background: linear-gradient(180deg, #8e8e93 0%, #636366 100%); }
@@ -172,102 +215,89 @@
     .brand-logo-badge {
       width: 26px;
       height: 26px;
-      border-radius: 7px;
-      background: linear-gradient(180deg, #3a3a3c 0%, #1c1c1e 100%);
+      border-radius: 5px;
+      background: linear-gradient(180deg, #3a3a3e 0%, #1c1c1f 100%);
       border: 1px solid rgba(255, 255, 255, 0.16);
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-    }
-
-    /* Segmented & Preset Buttons */
-    .btn-speed, .btn-opacity {
-      padding: 5px 11px;
-      font-size: 12px;
-      font-weight: 500;
-      background: var(--mac-control-bg);
-      border: 1px solid var(--mac-control-border);
-      border-radius: 7px;
-      color: rgba(255, 255, 255, 0.85);
-      cursor: pointer;
-      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
-    }
-
-    .btn-speed:hover, .btn-opacity:hover {
-      background: var(--mac-control-hover);
-      color: #ffffff;
-    }
-
-    .btn-speed:active, .btn-opacity:active {
-      transform: scale(0.96);
-    }
-
-    .btn-speed.active, .btn-opacity.active {
-      background: var(--mac-accent);
-      color: #ffffff;
-      border-color: rgba(255, 255, 255, 0.22);
-      font-weight: 600;
-      box-shadow: 0 1px 4px rgba(10, 132, 255, 0.32);
+      box-shadow: var(--lift-ctrl);
     }
 
     /* Main Content Area */
     .content-area {
       flex: 1;
-      padding: 24px 30px 32px 30px;
+      padding: 22px 28px 36px 28px;
       overflow-y: auto;
-      background-color: var(--mac-bg);
+      background: radial-gradient(circle at 80% 0%, rgba(10, 132, 255, 0.045), transparent 420px), var(--surface-bg);
     }
 
     .page {
       display: none;
-      max-width: 720px;
+      max-width: 740px;
       margin: 0 auto;
-      animation: macFadeIn 190ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
     }
 
     .page.active {
       display: block;
     }
 
-    @keyframes macFadeIn {
-      from { opacity: 0; transform: translateY(4px); }
+    .page.active .page-title {
+      animation: pageTitleIn 240ms var(--ease-out) both;
+    }
+
+    .page.active .card {
+      animation: cardLiftIn 320ms var(--ease-out) both;
+    }
+    .page.active .card:nth-of-type(1) { animation-delay: 20ms; }
+    .page.active .card:nth-of-type(2) { animation-delay: 55ms; }
+    .page.active .card:nth-of-type(3) { animation-delay: 90ms; }
+    .page.active .card:nth-of-type(4) { animation-delay: 125ms; }
+    .page.active .card:nth-of-type(5) { animation-delay: 160ms; }
+
+    @keyframes pageTitleIn {
+      from { opacity: 0; transform: translateY(6px); }
       to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes cardLiftIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
     }
 
     .page-title {
       font-size: 20px;
       font-weight: 700;
       color: #ffffff;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
       letter-spacing: -0.35px;
     }
 
-    .page-subtitle {
-      font-size: 12.5px;
-      color: var(--mac-text-secondary);
-      margin-bottom: 18px;
+    /* Elevated Lift-Off Cards */
+    .card {
+      background: linear-gradient(180deg, rgba(44, 44, 49, 0.92) 0%, rgba(36, 36, 40, 0.96) 100%);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      margin-bottom: 16px;
+      overflow: visible;
+      box-shadow: var(--lift-card);
+      transition: transform 280ms var(--spring), box-shadow 240ms ease, border-color 180ms ease;
     }
 
-    /* macOS Grouped Inset Cards */
-    .card {
-      background-color: var(--mac-card);
-      border: 1px solid var(--mac-card-border);
-      border-radius: 10px;
-      margin-bottom: 16px;
-      overflow: hidden;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+    .card:hover {
+      border-color: rgba(255, 255, 255, 0.13);
     }
 
     .card-header {
-      padding: 10px 16px;
+      padding: 9px 16px;
       font-size: 11.5px;
       font-weight: 600;
       color: rgba(255, 255, 255, 0.56);
-      background-color: rgba(255, 255, 255, 0.02);
-      border-bottom: 1px solid var(--mac-divider);
-      letter-spacing: 0.1px;
+      background-color: rgba(255, 255, 255, 0.025);
+      border-bottom: 1px solid var(--divider);
+      border-radius: 6px 6px 0 0;
+      letter-spacing: 0.15px;
     }
 
     .setting-row {
@@ -277,7 +307,12 @@
       gap: 14px;
       padding: 11px 16px;
       position: relative;
-      border-bottom: 1px solid var(--mac-divider);
+      border-bottom: 1px solid var(--divider);
+      transition: background-color 160ms ease;
+    }
+
+    .setting-row:hover {
+      background-color: rgba(255, 255, 255, 0.018);
     }
 
     .setting-row:last-child {
@@ -288,37 +323,42 @@
       display: flex;
       flex-direction: column;
       gap: 2px;
-      max-width: 68%;
+      max-width: 66%;
     }
 
     .setting-label {
       font-size: 13px;
       font-weight: 500;
-      color: var(--mac-text);
+      color: var(--text-primary);
       letter-spacing: -0.1px;
     }
 
     .setting-desc {
       font-size: 11.5px;
-      color: var(--mac-text-secondary);
+      color: var(--text-secondary);
       line-height: 1.4;
     }
 
     .setting-desc code {
       background: rgba(255, 255, 255, 0.08);
       padding: 1px 5px;
-      border-radius: 4px;
+      border-radius: 3px;
       font-size: 11px;
-      color: rgba(255, 255, 255, 0.82);
+      color: rgba(255, 255, 255, 0.84);
     }
 
-    /* Authentic macOS Spring Toggle Switch (Mathematically Centered) */
+    /* Centered Spring Toggle Switch with Lift & Press */
     .switch {
       position: relative;
       display: inline-block;
       width: 38px;
       height: 22px;
       flex-shrink: 0;
+      transition: transform 280ms var(--spring);
+    }
+
+    .switch:active {
+      transform: scale(0.93);
     }
 
     .switch input {
@@ -334,10 +374,9 @@
       cursor: pointer;
       inset: 0;
       background-color: rgba(255, 255, 255, 0.16);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.07);
       border-radius: 999px;
-      transition: background-color 220ms cubic-bezier(0.25, 0.8, 0.25, 1),
-                  box-shadow 220ms cubic-bezier(0.25, 0.8, 0.25, 1);
+      transition: background-color 220ms ease, box-shadow 220ms ease;
     }
 
     .slider:before {
@@ -347,11 +386,11 @@
       width: 18px;
       left: 2px;
       top: 2px;
-      background-color: #ffffff;
+      background: linear-gradient(180deg, #ffffff 0%, #eaecef 100%);
       border-radius: 999px;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.36), 0 0 1px rgba(0, 0, 0, 0.2);
-      transition: transform 280ms cubic-bezier(0.22, 1.22, 0.36, 1),
-                  width 160ms cubic-bezier(0.25, 0.8, 0.25, 1);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.42), 0 0 1px rgba(0, 0, 0, 0.25);
+      transition: transform 300ms cubic-bezier(0.22, 1.32, 0.36, 1),
+                  width 160ms var(--ease-out);
       will-change: transform, width;
     }
 
@@ -360,8 +399,8 @@
     }
 
     .switch input:checked + .slider {
-      background-color: var(--mac-accent);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+      background: linear-gradient(180deg, #1b8eff 0%, #0a84ff 100%);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22), 0 2px 8px rgba(10, 132, 255, 0.32);
     }
 
     .switch input:checked + .slider:before {
@@ -372,80 +411,251 @@
       transform: translateX(12px);
     }
 
-    /* macOS Native Push Buttons */
-    .btn {
-      background-color: var(--mac-control-bg);
-      border: 1px solid var(--mac-control-border);
-      color: rgba(255, 255, 255, 0.9);
+    /* Elevated Floating Buttons with Finger Press-In Spring Rebound */
+    .btn, .btn-speed, .btn-opacity {
+      background: linear-gradient(180deg, #35353b 0%, #2c2c31 100%);
+      border: 1px solid var(--ctrl-border);
+      color: rgba(255, 255, 255, 0.90);
       font-size: 12px;
       font-weight: 500;
       padding: 6px 12px;
-      border-radius: 7px;
+      border-radius: 5px;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
+      box-shadow: var(--lift-ctrl);
+      transition: transform 320ms var(--spring),
+                  box-shadow 220ms ease,
+                  background-color 150ms ease,
+                  border-color 150ms ease,
+                  color 150ms ease;
     }
 
-    .btn:active {
-      transform: scale(0.96);
-    }
-
-    .btn:hover {
-      background-color: var(--mac-control-hover);
-      border-color: rgba(255, 255, 255, 0.18);
+    .btn:hover, .btn-speed:hover, .btn-opacity:hover {
+      background: linear-gradient(180deg, #3f3f47 0%, #34343b 100%);
+      border-color: rgba(255, 255, 255, 0.20);
       color: #ffffff;
+      transform: translateY(-1px);
+      box-shadow: var(--lift-ctrl-hover);
     }
 
-    .btn-primary {
-      background-color: var(--mac-accent);
-      border-color: rgba(255, 255, 255, 0.2);
+    .btn:active, .btn-speed:active, .btn-opacity:active {
+      transform: scale(0.945) translateY(1px);
+      box-shadow: var(--press-ctrl);
+      transition-duration: 90ms;
+    }
+
+    .btn-primary, .btn-speed.active, .btn-opacity.active {
+      background: linear-gradient(180deg, #2494ff 0%, #0a84ff 100%);
+      border-color: rgba(255, 255, 255, 0.24);
       color: #ffffff;
       font-weight: 600;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px rgba(10, 132, 255, 0.28);
+      box-shadow: 0 4px 12px rgba(10, 132, 255, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28);
     }
 
-    .btn-primary:hover {
-      background-color: var(--mac-accent-hover);
-      border-color: rgba(255, 255, 255, 0.28);
+    .btn-primary:hover, .btn-speed.active:hover, .btn-opacity.active:hover {
+      background: linear-gradient(180deg, #369dff 0%, #1589ff 100%);
+      border-color: rgba(255, 255, 255, 0.32);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px rgba(10, 132, 255, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.32);
     }
 
-    /* macOS Resting Bar Metric Chips */
-    .metric-chips-grid {
+    .btn-primary:active, .btn-speed.active:active, .btn-opacity.active:active {
+      transform: scale(0.945) translateY(1px);
+      box-shadow: 0 1px 4px rgba(10, 132, 255, 0.30);
+    }
+
+    /* Floating Studio Container (Presets + Live Preview & Resting Bar Studio) */
+    .studio-panel {
+      display: grid;
+      grid-template-columns: 196px 1fr;
+      gap: 14px;
+      padding: 14px;
+      background: linear-gradient(180deg, #2d2d32 0%, #242428 100%);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 7px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.32);
+    }
+
+    .studio-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 196px;
+      overflow-y: auto;
+      padding: 2px;
+    }
+
+    .preset-pill {
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: 5px;
+      background: linear-gradient(180deg, #3a3a40 0%, #303036 100%);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      color: rgba(255, 255, 255, 0.88);
+      font-size: 12px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      cursor: pointer;
+      box-shadow: var(--lift-ctrl);
+      transition: transform 320ms var(--spring), box-shadow 220ms ease, background-color 160ms ease, border-color 160ms ease;
+    }
+
+    .preset-pill:hover {
+      background: linear-gradient(180deg, #44444b 0%, #38383f 100%);
+      color: #ffffff;
+      transform: translateY(-1px);
+      box-shadow: var(--lift-ctrl-hover);
+    }
+
+    .preset-pill:active {
+      transform: scale(0.955) translateY(1px);
+      box-shadow: var(--press-ctrl);
+      transition-duration: 90ms;
+    }
+
+    .preset-pill.active {
+      background: linear-gradient(180deg, #2494ff 0%, #0a84ff 100%);
+      border-color: rgba(255, 255, 255, 0.25);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: 0 4px 12px rgba(10, 132, 255, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    }
+
+    .preset-pill-del {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      border: none;
+      background: rgba(0, 0, 0, 0.22);
+      color: rgba(255, 255, 255, 0.75);
+      font-size: 12px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease, transform 240ms var(--spring);
+    }
+
+    .preset-pill-del:hover {
+      background: rgba(255, 69, 58, 0.85);
+      color: #ffffff;
+      transform: scale(1.08);
+    }
+
+    .preset-preview-stage {
+      background: #060608;
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: 7px;
+      padding: 12px;
+      min-height: 174px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .preview-island-canvas {
       display: flex;
       gap: 8px;
-      flex-wrap: wrap;
-      padding: 6px;
-      background: rgba(0, 0, 0, 0.22);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 9px;
+      width: 100%;
+      height: 138px;
+      align-items: stretch;
+      justify-content: center;
+      animation: previewSwap 240ms var(--ease-out);
+    }
+
+    @keyframes previewSwap {
+      from { opacity: 0; transform: scale(0.96) translateY(3px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    .pv-col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .pv-widget {
+      flex: 1;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 6px;
+      padding: 7px 8px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .pv-clock {
+      background: transparent;
+      border-color: transparent;
+      padding: 4px 4px;
+    }
+
+    /* Resting Bar Studio */
+    .resting-studio {
+      display: grid;
+      grid-template-columns: 196px 1fr;
+      gap: 14px;
+      padding: 14px;
+      background: linear-gradient(180deg, #2d2d32 0%, #242428 100%);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 7px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.32);
+    }
+
+    .resting-chips-col {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
     }
 
     .btn-metric-chip {
-      padding: 6px 12px;
+      width: 100%;
+      padding: 7px 11px;
       font-size: 12px;
       font-weight: 500;
-      border-radius: 7px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: rgba(255, 255, 255, 0.78);
-      display: inline-flex;
+      border-radius: 5px;
+      background: linear-gradient(180deg, #3a3a40 0%, #303036 100%);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      color: rgba(255, 255, 255, 0.84);
+      display: flex;
       align-items: center;
-      gap: 6px;
+      justify-content: space-between;
+      gap: 8px;
       cursor: pointer;
-      transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 100ms ease, box-shadow 160ms ease;
+      box-shadow: var(--lift-ctrl);
+      transition: transform 320ms var(--spring), box-shadow 220ms ease, background-color 160ms ease, border-color 160ms ease, color 160ms ease;
     }
 
     .btn-metric-chip:hover {
-      background: rgba(255, 255, 255, 0.11);
+      background: linear-gradient(180deg, #44444b 0%, #38383f 100%);
       color: #ffffff;
+      transform: translateY(-1px);
+      box-shadow: var(--lift-ctrl-hover);
     }
 
     .btn-metric-chip:active {
-      transform: scale(0.96);
+      transform: scale(0.955) translateY(1px);
+      box-shadow: var(--press-ctrl);
+      transition-duration: 90ms;
+    }
+
+    .btn-metric-chip .chip-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
     }
 
     .btn-metric-chip svg {
@@ -459,55 +669,248 @@
       opacity: 0.78;
     }
 
+    .btn-metric-chip .chip-check {
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      color: transparent;
+      transition: all 200ms var(--spring);
+    }
+
     .btn-metric-chip.btn-primary {
-      background: rgba(10, 132, 255, 0.22);
-      border-color: rgba(10, 132, 255, 0.75);
+      background: linear-gradient(180deg, #2494ff 0%, #0a84ff 100%);
+      border-color: rgba(255, 255, 255, 0.26);
       color: #ffffff;
       font-weight: 600;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 6px rgba(10, 132, 255, 0.22);
+      box-shadow: 0 4px 12px rgba(10, 132, 255, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28);
     }
 
     .btn-metric-chip.btn-primary svg {
-      stroke: #64b5ff;
+      stroke: #ffffff;
       opacity: 1;
+    }
+
+    .btn-metric-chip.btn-primary .chip-check {
+      background: rgba(255, 255, 255, 0.24);
+      border-color: rgba(255, 255, 255, 0.45);
+      color: #ffffff;
+    }
+
+    .resting-preview-stage {
+      background: #060608;
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: 7px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    .resting-pill-mock {
+      background: #000000;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      height: 30px;
+      padding: 0 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.72);
+      transition: all 280ms var(--spring);
+    }
+
+    .rpm-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #cbd5e1;
+      font-variant-numeric: tabular-nums;
+      animation: chipPop 240ms var(--spring);
+    }
+
+    @keyframes chipPop {
+      from { opacity: 0; transform: scale(0.8); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    .rpm-divider {
+      width: 1px;
+      height: 11px;
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    .rpm-clock {
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
     }
 
     .metric-count-pill {
       font-size: 11px;
       font-weight: 600;
       color: #64b5ff;
-      background: rgba(10, 132, 255, 0.14);
-      border: 1px solid rgba(10, 132, 255, 0.28);
+      background: rgba(10, 132, 255, 0.15);
+      border: 1px solid rgba(10, 132, 255, 0.30);
       padding: 2px 8px;
-      border-radius: 999px;
+      border-radius: 4px;
       font-variant-numeric: tabular-nums;
     }
 
-    /* macOS Native Selects & Inputs */
-    select {
-      background-color: rgba(255, 255, 255, 0.08);
+    /* Custom Animated Frosted Popover Dropdown */
+    .cselect {
+      position: relative;
+      width: 100%;
+    }
+
+    .cselect-trigger {
+      width: 100%;
+      padding: 6px 10px;
+      border-radius: 5px;
+      background: linear-gradient(180deg, #36363c 0%, #2c2c31 100%);
       border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 7px;
-      color: #ffffff;
+      color: rgba(255, 255, 255, 0.92);
       font-family: var(--app-font-family);
       font-size: 12px;
-      padding: 6px 10px;
-      outline: none;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
       cursor: pointer;
-      transition: border-color 140ms ease, background-color 140ms ease;
+      box-shadow: var(--lift-ctrl);
+      transition: transform 300ms var(--spring), box-shadow 200ms ease, background-color 150ms ease, border-color 150ms ease;
     }
 
-    select:hover {
-      background-color: rgba(255, 255, 255, 0.12);
+    .cselect-trigger:hover {
+      background: linear-gradient(180deg, #404048 0%, #34343b 100%);
+      border-color: rgba(255, 255, 255, 0.20);
+      transform: translateY(-1px);
+      box-shadow: var(--lift-ctrl-hover);
     }
 
-    select:focus {
-      border-color: var(--mac-accent);
+    .cselect-trigger:active {
+      transform: scale(0.96) translateY(1px);
+      box-shadow: var(--press-ctrl);
+      transition-duration: 90ms;
     }
 
-    select option {
-      background-color: #2c2c2e;
+    .cselect.open .cselect-trigger {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.25), var(--lift-ctrl);
+    }
+
+    .cselect-trigger-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .cselect-chev {
+      width: 12px;
+      height: 12px;
+      flex-shrink: 0;
+      opacity: 0.7;
+      transition: transform 240ms var(--spring);
+    }
+
+    .cselect.open .cselect-chev {
+      transform: rotate(180deg);
+      opacity: 1;
+    }
+
+    .cselect-menu {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: calc(100% + 5px);
+      z-index: 900;
+      background: rgba(36, 36, 40, 0.96);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 6px;
+      padding: 4px;
+      max-height: 210px;
+      overflow-y: auto;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translateY(-6px) scale(0.96);
+      transform-origin: top center;
+      transition: opacity 150ms ease, transform 240ms var(--spring), visibility 150ms;
+    }
+
+    .cselect.open .cselect-menu {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+
+    .cselect-option {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 4px;
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.88);
+      font-family: var(--app-font-family);
+      font-size: 12px;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      transition: background-color 110ms ease, color 110ms ease, transform 200ms var(--spring);
+    }
+
+    .cselect-option:hover {
+      background: var(--accent);
       color: #ffffff;
+    }
+
+    .cselect-option:active {
+      transform: scale(0.97);
+    }
+
+    .cselect-opt-check {
+      width: 12px;
+      font-size: 11px;
+      font-weight: 700;
+      text-align: center;
+      opacity: 0;
+    }
+
+    .cselect-option.selected .cselect-opt-check {
+      opacity: 1;
+    }
+
+    .slot-col-card {
+      background: linear-gradient(180deg, #2d2d32 0%, #242429 100%);
+      border: 1px solid rgba(255, 255, 255, 0.085);
+      border-radius: 6px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      box-shadow: var(--lift-ctrl);
+    }
+
+    .slot-col-card.center-slot {
+      border-color: rgba(10, 132, 255, 0.30);
+      background: linear-gradient(180deg, rgba(10, 132, 255, 0.09) 0%, #242429 100%);
     }
 
     /* Tactile Physics /dial Machined Ruler Scrubber */
@@ -521,18 +924,21 @@
     .dial-window {
       position: relative;
       width: 196px;
-      height: 40px;
-      background-color: rgba(0, 0, 0, 0.35);
-      border: 1px solid rgba(255, 255, 255, 0.10);
-      border-radius: 9px;
+      height: 38px;
+      background-color: #161619;
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: 6px;
       overflow: hidden;
       cursor: grab;
       touch-action: pan-y;
+      box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.06);
       -webkit-mask-image: linear-gradient(to right, transparent, black 18%, black 82%, transparent);
       mask-image: linear-gradient(to right, transparent, black 18%, black 82%, transparent);
+      transition: transform 280ms var(--spring);
     }
     .dial-window:active {
       cursor: grabbing;
+      transform: scale(0.985);
     }
     .dial-center-needle {
       position: absolute;
@@ -540,8 +946,8 @@
       bottom: 4px;
       left: 50%;
       width: 2px;
-      background-color: var(--mac-accent);
-      border-radius: 2px;
+      background-color: var(--accent);
+      border-radius: 1px;
       transform: translateX(-50%);
       z-index: 4;
       pointer-events: none;
@@ -583,40 +989,46 @@
       font-variant-numeric: tabular-nums;
     }
 
-    .input-text {
-      background-color: rgba(0, 0, 0, 0.28);
+    .input-text, input[type="text"], input[type="number"] {
+      background-color: #1c1c20;
       border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 7px;
+      border-radius: 5px;
       color: #ffffff;
       padding: 6px 10px;
       font-size: 12.5px;
-      width: 90px;
-      text-align: center;
       outline: none;
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.42);
+      transition: border-color 150ms ease, box-shadow 180ms ease, background-color 150ms ease;
     }
 
-    .input-text:focus {
-      border-color: var(--mac-accent);
+    .input-text {
+      width: 90px;
+      text-align: center;
+    }
+
+    .input-text:focus, input[type="text"]:focus, input[type="number"]:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.25), inset 0 1px 3px rgba(0, 0, 0, 0.42);
     }
 
     .badge {
       display: inline-block;
       padding: 3px 9px;
-      border-radius: 999px;
+      border-radius: 4px;
       font-size: 11px;
       font-weight: 600;
-      background-color: rgba(48, 209, 88, 0.16);
+      background-color: rgba(48, 209, 88, 0.15);
       color: #30d158;
       border: 1px solid rgba(48, 209, 88, 0.30);
     }
 
-    /* Update Box */
     .update-box {
       padding: 14px 16px;
-      background-color: rgba(0, 0, 0, 0.25);
-      border-radius: 8px;
+      background-color: #1e1e22;
+      border-radius: 6px;
       border: 1px solid rgba(255, 255, 255, 0.08);
       margin-top: 12px;
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
     }
 
     .update-status-text {
@@ -626,9 +1038,9 @@
     }
 
     .release-notes-box {
-      background-color: rgba(0, 0, 0, 0.35);
+      background-color: #151518;
       border: 1px solid rgba(255, 255, 255, 0.07);
-      border-radius: 7px;
+      border-radius: 5px;
       padding: 10px 12px;
       font-family: 'SF Mono', Consolas, monospace;
       font-size: 11.5px;
@@ -639,19 +1051,22 @@
       margin-top: 10px;
     }
 
-    /* Tab Order Row */
+    /* Floating Tab Order Row */
     .tab-order-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       padding: 8px 12px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.065);
-      border-radius: 8px;
-      transition: background-color 140ms ease;
+      background: linear-gradient(180deg, #323238 0%, #2a2a2f 100%);
+      border: 1px solid rgba(255, 255, 255, 0.085);
+      border-radius: 5px;
+      box-shadow: var(--lift-ctrl);
+      transition: transform 280ms var(--spring), background-color 150ms ease, box-shadow 200ms ease;
     }
     .tab-order-row:hover {
-      background: rgba(255, 255, 255, 0.055);
+      background: linear-gradient(180deg, #3a3a41 0%, #313137 100%);
+      transform: translateY(-1px);
+      box-shadow: var(--lift-ctrl-hover);
     }
   </style>
 </head>
@@ -669,7 +1084,9 @@
       <div class="brand-title">Dynamic Windows</div>
     </div>
 
-    <div class="nav-item active" data-page="general">
+    <div class="nav-list" id="sidebar-nav-list">
+      <div class="nav-active-blob" id="nav-active-blob"></div>
+      <div class="nav-item active" data-page="general">
       <span class="nav-icon">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
       </span>
@@ -728,6 +1145,7 @@
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
       </span>
       <span>About</span>
+      </div>
     </div>
     <div style="margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.08);">
       <div class="sidebar-exit-btn" id="btn-sidebar-exit">
@@ -886,41 +1304,43 @@
 
       <div class="card">
         <div class="card-header">Home Layout &amp; Presets</div>
-        <div class="setting-row" style="flex-wrap: wrap; gap: 10px;">
-          <div class="setting-info">
-            <span class="setting-label">Active Home Preset</span>
-            <span class="setting-desc">Switch between built-in or custom Home widget layouts</span>
+        <div class="setting-row" style="flex-direction: column; align-items: stretch; gap: 12px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div class="setting-info" style="max-width: 100%;">
+              <span class="setting-label">Presets &amp; Live Preview</span>
+              <span class="setting-desc">Select a preset on the left to preview how Home looks in real time</span>
+            </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-            <select id="home-preset-select" style="background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; padding: 6px 10px; color: #ffffff; font-size: 12px; outline: none;"></select>
-            <button class="btn" id="btn-delete-home-preset" type="button" style="padding: 6px 10px; font-size: 12px;">Delete</button>
+          <div class="studio-panel">
+            <div class="studio-list" id="home-preset-list"></div>
+            <div class="preset-preview-stage" id="home-preset-preview"></div>
           </div>
         </div>
-        <div class="setting-row" style="flex-direction: column; align-items: stretch; gap: 10px; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 12px;">
+        <div class="setting-row" style="flex-direction: column; align-items: stretch; gap: 10px;">
           <div class="setting-info" style="max-width: 100%;">
-            <span class="setting-label">3-Slot Widget Placement (Left / Center / Right)</span>
-            <span class="setting-desc">Place 1 tall widget or 2 stacked widgets per column. Empty side columns automatically center the middle column.</span>
+            <span class="setting-label">Widget Placement (Left / Center / Right)</span>
+            <span class="setting-desc">Place 1 tall widget or 2 stacked widgets per column. Empty side columns auto-center the middle column.</span>
           </div>
           <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
-            <div style="background: rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 7px;">
+            <div class="slot-col-card">
               <span style="font-size: 10.5px; font-weight: 600; color: rgba(255,255,255,0.55); letter-spacing: 0.4px;">LEFT SLOT</span>
-              <select class="home-slot-select" data-slot="left" data-idx="0"></select>
-              <select class="home-slot-select" data-slot="left" data-idx="1"></select>
+              <div class="home-slot-cselect" data-slot="left" data-idx="0"></div>
+              <div class="home-slot-cselect" data-slot="left" data-idx="1"></div>
             </div>
-            <div style="background: rgba(10,132,255,0.06); border: 1px solid rgba(10,132,255,0.25); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 7px;">
+            <div class="slot-col-card center-slot">
               <span style="font-size: 10.5px; font-weight: 600; color: #64b5ff; letter-spacing: 0.4px;">CENTER SLOT</span>
-              <select class="home-slot-select" data-slot="center" data-idx="0"></select>
-              <select class="home-slot-select" data-slot="center" data-idx="1"></select>
+              <div class="home-slot-cselect" data-slot="center" data-idx="0"></div>
+              <div class="home-slot-cselect" data-slot="center" data-idx="1"></div>
             </div>
-            <div style="background: rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 7px;">
+            <div class="slot-col-card">
               <span style="font-size: 10.5px; font-weight: 600; color: rgba(255,255,255,0.55); letter-spacing: 0.4px;">RIGHT SLOT</span>
-              <select class="home-slot-select" data-slot="right" data-idx="0"></select>
-              <select class="home-slot-select" data-slot="right" data-idx="1"></select>
+              <div class="home-slot-cselect" data-slot="right" data-idx="0"></div>
+              <div class="home-slot-cselect" data-slot="right" data-idx="1"></div>
             </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
-            <input type="text" id="home-new-preset-name" placeholder="Save current layout as preset..." style="flex: 1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 6px 10px; color: #ffffff; font-size: 12px; outline: none;">
-            <button class="btn btn-primary" id="btn-save-home-preset" type="button" style="padding: 6px 12px; font-size: 12px; font-weight: 600;">Save Preset</button>
+          <div style="display: flex; align-items: center; gap: 8px; margin-top: 2px;">
+            <input type="text" id="home-new-preset-name" placeholder="Save current layout as preset..." style="flex: 1;">
+            <button class="btn btn-primary" id="btn-save-home-preset" type="button">Save Preset</button>
           </div>
         </div>
       </div>
@@ -1085,27 +1505,48 @@
             <span class="setting-label" style="font-size: 12.5px;">Resting Bar Metrics (Max 3)</span>
             <span id="always-show-count-badge" class="metric-count-pill">1 / 3 selected</span>
           </div>
-          <div id="always-show-chips" class="metric-chips-grid">
-            <button type="button" class="btn-metric-chip" data-metric="cpu">
-              <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path></svg>
-              <span>CPU %</span>
-            </button>
-            <button type="button" class="btn-metric-chip" data-metric="ram">
-              <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2"></rect><path d="M7 11v2M11 11v2M15 11v2M7 17v2M17 17v2"></path></svg>
-              <span>RAM %</span>
-            </button>
-            <button type="button" class="btn-metric-chip" data-metric="gpu">
-              <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="9" cy="12" r="2.5"></circle><circle cx="16" cy="12" r="2.5"></circle></svg>
-              <span>GPU %</span>
-            </button>
-            <button type="button" class="btn-metric-chip" data-metric="net">
-              <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><circle cx="12" cy="19" r="1"></circle></svg>
-              <span>Internet</span>
-            </button>
-            <button type="button" class="btn-metric-chip" data-metric="battery" id="chip-metric-battery" style="display: none;">
-              <svg viewBox="0 0 24 24"><rect x="2" y="7" width="18" height="10" rx="2"></rect><line x1="22" y1="11" x2="22" y2="13"></line></svg>
-              <span>Battery %</span>
-            </button>
+          <div class="resting-studio">
+            <div id="always-show-chips" class="resting-chips-col">
+              <button type="button" class="btn-metric-chip" data-metric="cpu">
+                <span class="chip-left">
+                  <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path></svg>
+                  <span>CPU %</span>
+                </span>
+                <span class="chip-check">✓</span>
+              </button>
+              <button type="button" class="btn-metric-chip" data-metric="ram">
+                <span class="chip-left">
+                  <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2"></rect><path d="M7 11v2M11 11v2M15 11v2M7 17v2M17 17v2"></path></svg>
+                  <span>RAM %</span>
+                </span>
+                <span class="chip-check">✓</span>
+              </button>
+              <button type="button" class="btn-metric-chip" data-metric="gpu">
+                <span class="chip-left">
+                  <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="9" cy="12" r="2.5"></circle><circle cx="16" cy="12" r="2.5"></circle></svg>
+                  <span>GPU %</span>
+                </span>
+                <span class="chip-check">✓</span>
+              </button>
+              <button type="button" class="btn-metric-chip" data-metric="net">
+                <span class="chip-left">
+                  <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><circle cx="12" cy="19" r="1"></circle></svg>
+                  <span>Internet</span>
+                </span>
+                <span class="chip-check">✓</span>
+              </button>
+              <button type="button" class="btn-metric-chip" data-metric="battery" id="chip-metric-battery" style="display: none;">
+                <span class="chip-left">
+                  <svg viewBox="0 0 24 24"><rect x="2" y="7" width="18" height="10" rx="2"></rect><line x1="22" y1="11" x2="22" y2="13"></line></svg>
+                  <span>Battery %</span>
+                </span>
+                <span class="chip-check">✓</span>
+              </button>
+            </div>
+            <div class="resting-preview-stage">
+              <div style="font-size: 10.5px; font-weight: 600; color: rgba(255,255,255,0.44); letter-spacing: 0.4px;">LIVE BAR PREVIEW</div>
+              <div class="resting-pill-mock" id="resting-bar-live-preview"></div>
+            </div>
           </div>
         </div>
         <div class="setting-row">
@@ -1269,8 +1710,8 @@
       <h1 class="page-title" style="margin-bottom: 18px;">About</h1>
 
       <div class="card" style="padding: 28px 24px; text-align: center;">
-        <div style="width: 64px; height: 64px; margin: 0 auto 16px auto; display: flex; align-items: center; justify-content: center; background: #141418; border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.10);">
-          <img src="assets/app_icon.png" alt="Dynamic Windows" style="width: 44px; height: 44px; border-radius: 10px; display: block;">
+        <div style="width: 64px; height: 64px; margin: 0 auto 14px auto; display: flex; align-items: center; justify-content: center; background: linear-gradient(180deg, #2d2d32 0%, #1c1c20 100%); border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: var(--lift-ctrl);">
+          <img src="assets/app_icon.png" alt="Dynamic Windows" style="width: 44px; height: 44px; border-radius: 7px; display: block;">
         </div>
         <h2 style="font-size: 18px; font-weight: 600; color: #ffffff;">Dynamic Windows</h2>
         <p id="about-version-text" style="font-size: 12.5px; color: #a1a1aa; margin: 6px 0 14px 0;">Version 2.1.0 &bull; Native Rust &bull; WebView2</p>
@@ -1311,19 +1752,99 @@
   <script>
     const { ipcRenderer } = require('electron');
 
-    // Navigation Tabs
+    // Navigation Tabs with Sliding Floating Blob
     const navItems = document.querySelectorAll('.sidebar .nav-item[data-page]');
     const pages = document.querySelectorAll('.page');
+    const navBlob = document.getElementById('nav-active-blob');
+    const contentArea = document.querySelector('.content-area');
+    let blobStretchTimer = null;
+
+    function moveSidebarBlob(targetItem, animate = true) {
+      if (!navBlob || !targetItem) return;
+      if (!animate) {
+        navBlob.style.transition = 'none';
+      }
+      const targetTop = targetItem.offsetTop;
+      const targetH = targetItem.offsetHeight;
+      navBlob.style.height = `${targetH}px`;
+      navBlob.style.transform = `translateY(${targetTop}px)`;
+      if (!animate) {
+        void navBlob.offsetHeight;
+        navBlob.style.transition = '';
+      } else {
+        navBlob.classList.add('stretching');
+        if (blobStretchTimer) clearTimeout(blobStretchTimer);
+        blobStretchTimer = setTimeout(() => navBlob.classList.remove('stretching'), 240);
+      }
+    }
+
+    // Initialize blob immediately on the active nav item
+    requestAnimationFrame(() => {
+      const initialActive = document.querySelector('.sidebar .nav-item.active');
+      if (initialActive) moveSidebarBlob(initialActive, false);
+    });
+    window.addEventListener('resize', () => {
+      const curActive = document.querySelector('.sidebar .nav-item.active');
+      if (curActive) moveSidebarBlob(curActive, false);
+    });
+
+    // Smooth Inertia Wheel Scrolling for Content Area
+    if (contentArea) {
+      let scrollTarget = 0;
+      let scrollVelActive = false;
+      let lastManualSyncAt = 0;
+
+      const stepSmoothScroll = () => {
+        const maxScroll = Math.max(0, contentArea.scrollHeight - contentArea.clientHeight);
+        scrollTarget = Math.max(0, Math.min(maxScroll, scrollTarget));
+        const diff = scrollTarget - contentArea.scrollTop;
+        if (Math.abs(diff) < 0.45) {
+          contentArea.scrollTop = scrollTarget;
+          scrollVelActive = false;
+          return;
+        }
+        contentArea.scrollTop += diff * 0.20;
+        requestAnimationFrame(stepSmoothScroll);
+      };
+
+      contentArea.addEventListener('wheel', (e) => {
+        if (e.target && e.target.closest('.cselect-menu, .studio-list, .release-notes-box')) return;
+        e.preventDefault();
+        const now = performance.now();
+        if (!scrollVelActive || (now - lastManualSyncAt) > 220) {
+          scrollTarget = contentArea.scrollTop;
+        }
+        lastManualSyncAt = now;
+        const delta = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+        scrollTarget += delta * 0.92;
+        if (!scrollVelActive) {
+          scrollVelActive = true;
+          requestAnimationFrame(stepSmoothScroll);
+        }
+      }, { passive: false });
+
+      contentArea.addEventListener('mousedown', () => {
+        scrollVelActive = false;
+        scrollTarget = contentArea.scrollTop;
+      });
+    }
 
     navItems.forEach(item => {
       item.addEventListener('click', () => {
+        const wasActive = item.classList.contains('active');
         navItems.forEach(n => n.classList.remove('active'));
         pages.forEach(p => p.classList.remove('active'));
 
         item.classList.add('active');
+        moveSidebarBlob(item, true);
+        if (typeof soundFX !== 'undefined' && !wasActive) soundFX.play('tap', true);
+
         const pageId = `page-${item.dataset.page}`;
         const targetPage = document.getElementById(pageId);
-        if (targetPage) targetPage.classList.add('active');
+        if (targetPage) {
+          targetPage.classList.add('active');
+          if (contentArea) contentArea.scrollTop = 0;
+        }
       });
     });
 
@@ -1520,6 +2041,28 @@
     let curHomePresets = FALLBACK_HOME_PRESETS.slice();
     let curHomePresetId = 'classic_media';
     let homeUiBound = false;
+    const slotDropdownInstances = [];
+
+    function renderRestingBarPreview() {
+      const box = document.getElementById('resting-bar-live-preview');
+      if (!box) return;
+      const sampleMap = {
+        cpu: { color: '#38bdf8', text: '14%', svg: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 2v4M15 2v4M9 18v4M15 18v4"></path></svg>' },
+        ram: { color: '#a78bfa', text: '38%', svg: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="7" width="18" height="10" rx="2"></rect><path d="M8 11v2M12 11v2M16 11v2"></path></svg>' },
+        gpu: { color: '#34d399', text: '22%', svg: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="9" cy="12" r="2"></circle><circle cx="16" cy="12" r="2"></circle></svg>' },
+        net: { color: '#fbbf24', text: '24 KB/s', svg: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><circle cx="12" cy="19" r="1"></circle></svg>' },
+        battery: { color: '#30d158', text: '86%', svg: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="7" width="18" height="10" rx="2"></rect><line x1="22" y1="11" x2="22" y2="13"></line></svg>' }
+      };
+      const now = new Date();
+      const h12 = now.getHours() % 12 || 12;
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const ampm = now.getHours() >= 12 ? 'PM' : 'AM';
+      const chipsHtml = curAlwaysMetrics.map(m => {
+        const info = sampleMap[m] || sampleMap.cpu;
+        return `<span class="rpm-chip"><span style="color:${info.color};display:inline-flex;">${info.svg}</span><span>${info.text}</span></span>`;
+      }).join('');
+      box.innerHTML = `${chipsHtml}<span class="rpm-divider"></span><span class="rpm-clock">${h12}:${mm} ${ampm}</span>`;
+    }
 
     function syncMetricChipsUI() {
       const badge = document.getElementById('always-show-count-badge');
@@ -1529,39 +2072,146 @@
         if (curAlwaysMetrics.includes(m)) btn.classList.add('btn-primary');
         else btn.classList.remove('btn-primary');
       });
+      renderRestingBarPreview();
     }
 
-    function syncHomeLayoutSelectorsUI() {
-      const presetSel = document.getElementById('home-preset-select');
-      const delBtn = document.getElementById('btn-delete-home-preset');
-      if (!presetSel) return;
-      presetSel.innerHTML = '';
-      curHomePresets.forEach(p => {
-        const opt = document.createElement('option');
-        opt.value = p.id;
-        opt.textContent = p.builtin ? `${p.name} (Default)` : p.name;
-        if (p.id === curHomePresetId) opt.selected = true;
-        presetSel.appendChild(opt);
-      });
-      const active = curHomePresets.find(p => p.id === curHomePresetId) || curHomePresets[0];
-      if (delBtn) {
-        delBtn.disabled = !active || Boolean(active.builtin);
-        delBtn.style.opacity = (!active || active.builtin) ? '0.4' : '1';
+    function renderMiniWidgetHtml(widgetId, isTall) {
+      const now = new Date();
+      const h12 = now.getHours() % 12 || 12;
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const ampm = now.getHours() >= 12 ? 'PM' : 'AM';
+      if (widgetId === 'clock') {
+        return `<div class="pv-widget pv-clock"><div style="font-size:${isTall ? '22' : '16'}px;font-weight:700;color:#fff;letter-spacing:-0.4px;line-height:1.1;font-variant-numeric:tabular-nums;">${h12}:${mm} <span style="font-size:10px;opacity:0.75;">${ampm}</span></div><div style="font-size:9px;color:rgba(255,255,255,0.52);margin-top:2px;">${now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</div></div>`;
       }
-      const slots = (active && active.slots) || { left: [], center: [], right: [] };
-      document.querySelectorAll('.home-slot-select').forEach(sel => {
-        if (sel.options.length === 0) {
-          HOME_WIDGET_OPTIONS.forEach(w => {
-            const o = document.createElement('option');
-            o.value = w.id;
-            o.textContent = w.label;
-            sel.appendChild(o);
-          });
+      if (widgetId === 'notification') {
+        return `<div class="pv-widget"><div style="display:flex;align-items:center;gap:5px;"><span style="width:6px;height:6px;border-radius:99px;background:#0a84ff;flex-shrink:0;"></span><span style="font-size:9.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Messages</span></div><div style="font-size:8.5px;color:rgba(255,255,255,0.52);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Latest notification preview</div></div>`;
+      }
+      if (widgetId === 'music') {
+        return `<div class="pv-widget" style="justify-content:space-between;padding:8px;"><div style="display:flex;align-items:center;gap:7px;"><div style="width:26px;height:26px;border-radius:4px;background:linear-gradient(135deg,#0a84ff,#bf5af2);flex-shrink:0;"></div><div style="min-width:0;"><div style="font-size:9.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Now Playing</div><div style="font-size:8px;color:rgba(255,255,255,0.5);">Artist Name</div></div></div><div style="height:3px;border-radius:2px;background:rgba(255,255,255,0.14);overflow:hidden;margin:4px 0;"><div style="width:42%;height:100%;background:#ffffff;border-radius:2px;"></div></div><div style="display:flex;align-items:center;justify-content:center;gap:12px;color:#fff;font-size:10px;"><span>⏮</span><span>▶</span><span>⏭</span></div><div style="display:flex;align-items:center;gap:5px;margin-top:4px;"><span style="font-size:8px;opacity:0.65;">🔊</span><div style="flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,0.14);"><div style="width:68%;height:100%;background:#ffffff;border-radius:2px;"></div></div></div></div>`;
+      }
+      if (widgetId === 'calendar') {
+        const monthStr = now.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
+        const today = now.getDate();
+        let cells = '';
+        for (let d = 1; d <= 14; d++) {
+          const isT = d === Math.min(14, today);
+          cells += `<span style="font-size:7.5px;text-align:center;line-height:13px;border-radius:99px;${isT ? 'background:#ff453a;color:#fff;font-weight:700;' : 'color:rgba(255,255,255,0.7);'}">${d}</span>`;
         }
-        const slotKey = sel.dataset.slot;
-        const idx = parseInt(sel.dataset.idx, 10) || 0;
-        const arr = Array.isArray(slots[slotKey]) ? slots[slotKey] : [];
-        sel.value = arr[idx] || '';
+        return `<div class="pv-widget" style="justify-content:flex-start;gap:4px;"><div style="font-size:8.5px;font-weight:700;color:#ff453a;">${monthStr}</div><div style="display:grid;grid-template-columns:repeat(7,1fr);gap:1px;">${cells}</div></div>`;
+      }
+      if (widgetId === 'stats') {
+        return `<div class="pv-widget" style="gap:4px;"><div style="font-size:8.5px;font-weight:600;color:#38bdf8;">SYSTEM STATS</div><div style="display:flex;gap:5px;font-size:8.5px;color:#e4e4e7;"><span>CPU 14%</span><span>RAM 38%</span></div><div style="height:3px;background:rgba(255,255,255,0.1);border-radius:2px;"><div style="width:38%;height:100%;background:#a78bfa;border-radius:2px;"></div></div></div>`;
+      }
+      if (widgetId === 'todo') {
+        return `<div class="pv-widget" style="gap:3px;"><div style="font-size:8.5px;font-weight:600;color:#32c59b;">TO-DO</div><div style="font-size:8.5px;color:rgba(255,255,255,0.78);">○ Finish review</div><div style="font-size:8.5px;color:rgba(255,255,255,0.5);">✓ Ship update</div></div>`;
+      }
+      if (widgetId === 'timer') {
+        return `<div class="pv-widget" style="gap:4px;"><div style="font-size:8.5px;font-weight:600;color:#ff9f0a;">TIMER</div><div style="display:flex;gap:4px;"><span style="font-size:8px;padding:2px 5px;border-radius:3px;background:rgba(255,255,255,0.1);color:#fff;">5m</span><span style="font-size:8px;padding:2px 5px;border-radius:3px;background:rgba(255,255,255,0.1);color:#fff;">15m</span><span style="font-size:8px;padding:2px 5px;border-radius:3px;background:rgba(255,255,255,0.1);color:#fff;">25m</span></div></div>`;
+      }
+      if (widgetId === 'shelf') {
+        return `<div class="pv-widget" style="align-items:center;border-style:dashed;"><div style="font-size:9px;font-weight:600;color:#64b5ff;">Drop Shelf</div><div style="font-size:8px;color:rgba(255,255,255,0.45);">Drag files here</div></div>`;
+      }
+      if (widgetId === 'ai') {
+        return `<div class="pv-widget" style="gap:4px;"><div style="font-size:8.5px;font-weight:600;color:#5e5ce6;">AI MONITOR</div><div style="height:4px;background:rgba(255,255,255,0.1);border-radius:2px;"><div style="width:65%;height:100%;background:#30d158;border-radius:2px;"></div></div></div>`;
+      }
+      if (widgetId === 'screentime') {
+        return `<div class="pv-widget" style="gap:3px;"><div style="font-size:8.5px;font-weight:600;color:#0a84ff;">SCREEN TIME</div><div style="font-size:12px;font-weight:700;color:#fff;">2h 14m</div></div>`;
+      }
+      return '';
+    }
+
+    function renderHomePresetPreview(slots) {
+      const stage = document.getElementById('home-preset-preview');
+      if (!stage) return;
+      const cols = [
+        { key: 'left', items: Array.isArray(slots.left) ? slots.left.filter(Boolean).slice(0, 2) : [] },
+        { key: 'center', items: Array.isArray(slots.center) ? slots.center.filter(Boolean).slice(0, 2) : [] },
+        { key: 'right', items: Array.isArray(slots.right) ? slots.right.filter(Boolean).slice(0, 2) : [] }
+      ].filter(c => c.items.length > 0);
+
+      if (cols.length === 0) {
+        stage.innerHTML = '<div style="font-size:11px;color:rgba(255,255,255,0.45);text-align:center;">Empty layout — pick widgets below</div>';
+        return;
+      }
+
+      const flexMap = cols.length === 1 ? ['0 0 64%'] : (cols.length === 2 ? ['1', '1'] : ['0.92', '1.24', '1.0']);
+      const html = cols.map((col, i) => {
+        const isTall = col.items.length === 1;
+        const inner = col.items.map(w => renderMiniWidgetHtml(w, isTall)).join('');
+        return `<div class="pv-col" style="flex:${flexMap[i] || '1'};">${inner}</div>`;
+      }).join('');
+      stage.innerHTML = `<div class="preview-island-canvas">${html}</div>`;
+    }
+
+    function closeAllCustomDropdowns(exceptEl = null) {
+      document.querySelectorAll('.cselect.open').forEach(el => {
+        if (el !== exceptEl) el.classList.remove('open');
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.cselect')) closeAllCustomDropdowns();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeAllCustomDropdowns();
+    });
+
+    function initCustomSlotDropdowns() {
+      if (slotDropdownInstances.length > 0) return;
+      document.querySelectorAll('.home-slot-cselect').forEach(host => {
+        host.classList.add('cselect');
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'cselect-trigger';
+        trigger.innerHTML = '<span class="cselect-trigger-label">— Empty —</span><svg class="cselect-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+
+        const menu = document.createElement('div');
+        menu.className = 'cselect-menu';
+
+        const inst = {
+          host,
+          slot: host.dataset.slot,
+          idx: parseInt(host.dataset.idx, 10) || 0,
+          value: '',
+          trigger,
+          menu,
+          setValue(val) {
+            inst.value = val || '';
+            const opt = HOME_WIDGET_OPTIONS.find(o => o.id === inst.value) || HOME_WIDGET_OPTIONS[0];
+            const lbl = trigger.querySelector('.cselect-trigger-label');
+            if (lbl) lbl.textContent = opt ? opt.label : '— Empty —';
+            menu.querySelectorAll('.cselect-option').forEach(btn => {
+              btn.classList.toggle('selected', btn.dataset.val === inst.value);
+            });
+          }
+        };
+
+        HOME_WIDGET_OPTIONS.forEach(w => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'cselect-option';
+          btn.dataset.val = w.id;
+          btn.innerHTML = `<span class="cselect-opt-check">✓</span><span>${w.label}</span>`;
+          btn.addEventListener('click', async () => {
+            inst.setValue(w.id);
+            host.classList.remove('open');
+            if (typeof soundFX !== 'undefined') soundFX.play('tap', true);
+            await handleSlotDropdownChanged();
+          });
+          menu.appendChild(btn);
+        });
+
+        trigger.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const willOpen = !host.classList.contains('open');
+          closeAllCustomDropdowns(host);
+          host.classList.toggle('open', willOpen);
+          if (typeof soundFX !== 'undefined') soundFX.play('tap', true);
+        });
+
+        host.appendChild(trigger);
+        host.appendChild(menu);
+        slotDropdownInstances.push(inst);
       });
     }
 
@@ -1569,12 +2219,91 @@
       const out = { left: [], center: [], right: [] };
       ['left', 'center', 'right'].forEach(slotKey => {
         const vals = [];
-        document.querySelectorAll(`.home-slot-select[data-slot="${slotKey}"]`).forEach(sel => {
-          if (sel.value) vals.push(sel.value);
-        });
+        slotDropdownInstances
+          .filter(inst => inst.slot === slotKey)
+          .sort((a, b) => a.idx - b.idx)
+          .forEach(inst => {
+            if (inst.value) vals.push(inst.value);
+          });
         out[slotKey] = vals.slice(0, 2);
       });
       return out;
+    }
+
+    async function handleSlotDropdownChanged() {
+      const nextSlots = readSlotsFromSelectors();
+      let active = curHomePresets.find(p => p.id === curHomePresetId);
+      if (!active || active.builtin) {
+        let custom = curHomePresets.find(p => p.id === 'custom_live');
+        if (!custom) {
+          custom = { id: 'custom_live', name: 'Custom Layout', builtin: false, slots: nextSlots };
+          curHomePresets.push(custom);
+        } else {
+          custom.slots = nextSlots;
+        }
+        curHomePresetId = 'custom_live';
+      } else {
+        active.slots = nextSlots;
+      }
+      syncHomeLayoutSelectorsUI();
+      await ipcRenderer.invoke('save-app-settings', {
+        homePresets: curHomePresets,
+        homeActivePresetId: curHomePresetId
+      });
+    }
+
+    function syncHomeLayoutSelectorsUI() {
+      initCustomSlotDropdowns();
+      const listEl = document.getElementById('home-preset-list');
+      if (listEl) {
+        listEl.innerHTML = '';
+        curHomePresets.forEach(p => {
+          const pill = document.createElement('div');
+          pill.className = 'preset-pill' + (p.id === curHomePresetId ? ' active' : '');
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = p.name;
+          nameSpan.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          pill.appendChild(nameSpan);
+
+          if (!p.builtin) {
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'preset-pill-del';
+            del.textContent = '×';
+            del.title = 'Delete preset';
+            del.addEventListener('click', async (e) => {
+              e.stopPropagation();
+              curHomePresets = curHomePresets.filter(x => x.id !== p.id);
+              if (curHomePresetId === p.id) {
+                curHomePresetId = curHomePresets[0] ? curHomePresets[0].id : 'classic_media';
+              }
+              syncHomeLayoutSelectorsUI();
+              if (typeof soundFX !== 'undefined') soundFX.play('tap', true);
+              await ipcRenderer.invoke('save-app-settings', {
+                homePresets: curHomePresets,
+                homeActivePresetId: curHomePresetId
+              });
+            });
+            pill.appendChild(del);
+          }
+
+          pill.addEventListener('click', async () => {
+            curHomePresetId = p.id;
+            syncHomeLayoutSelectorsUI();
+            if (typeof soundFX !== 'undefined') soundFX.play('tap', true);
+            await ipcRenderer.invoke('save-app-settings', { homeActivePresetId: curHomePresetId });
+          });
+          listEl.appendChild(pill);
+        });
+      }
+
+      const active = curHomePresets.find(p => p.id === curHomePresetId) || curHomePresets[0];
+      const slots = (active && active.slots) || { left: [], center: [], right: [] };
+      slotDropdownInstances.forEach(inst => {
+        const arr = Array.isArray(slots[inst.slot]) ? slots[inst.slot] : [];
+        inst.setValue(arr[inst.idx] || '');
+      });
+      renderHomePresetPreview(slots);
     }
 
     async function initAlwaysShowAndHomeLayoutUI(cfg) {
@@ -1618,38 +2347,9 @@
           } else if (curAlwaysMetrics.length < 3) {
             curAlwaysMetrics.push(m);
           }
+          if (typeof soundFX !== 'undefined') soundFX.play('tap', true);
           syncMetricChipsUI();
           await ipcRenderer.invoke('save-app-settings', { alwaysShowMetrics: curAlwaysMetrics });
-        });
-      });
-
-      document.getElementById('home-preset-select')?.addEventListener('change', async (e) => {
-        curHomePresetId = e.target.value;
-        syncHomeLayoutSelectorsUI();
-        await ipcRenderer.invoke('save-app-settings', { homeActivePresetId: curHomePresetId });
-      });
-
-      document.querySelectorAll('.home-slot-select').forEach(sel => {
-        sel.addEventListener('change', async () => {
-          const nextSlots = readSlotsFromSelectors();
-          let active = curHomePresets.find(p => p.id === curHomePresetId);
-          if (!active || active.builtin) {
-            let custom = curHomePresets.find(p => p.id === 'custom_live');
-            if (!custom) {
-              custom = { id: 'custom_live', name: 'Custom Layout', builtin: false, slots: nextSlots };
-              curHomePresets.push(custom);
-            } else {
-              custom.slots = nextSlots;
-            }
-            curHomePresetId = 'custom_live';
-          } else {
-            active.slots = nextSlots;
-          }
-          syncHomeLayoutSelectorsUI();
-          await ipcRenderer.invoke('save-app-settings', {
-            homePresets: curHomePresets,
-            homeActivePresetId: curHomePresetId
-          });
         });
       });
 
@@ -1661,18 +2361,7 @@
         curHomePresets.push({ id, name, builtin: false, slots });
         curHomePresetId = id;
         if (nameEl) nameEl.value = '';
-        syncHomeLayoutSelectorsUI();
-        await ipcRenderer.invoke('save-app-settings', {
-          homePresets: curHomePresets,
-          homeActivePresetId: curHomePresetId
-        });
-      });
-
-      document.getElementById('btn-delete-home-preset')?.addEventListener('click', async () => {
-        const active = curHomePresets.find(p => p.id === curHomePresetId);
-        if (!active || active.builtin) return;
-        curHomePresets = curHomePresets.filter(p => p.id !== curHomePresetId);
-        curHomePresetId = curHomePresets[0] ? curHomePresets[0].id : 'classic_media';
+        if (typeof soundFX !== 'undefined') soundFX.play('tap', true);
         syncHomeLayoutSelectorsUI();
         await ipcRenderer.invoke('save-app-settings', {
           homePresets: curHomePresets,
@@ -2189,9 +2878,11 @@
           syncDeveloperModeUI(true);
           if (aboutDevHint) aboutDevHint.textContent = 'Developer Mode unlocked.';
           await ipcRenderer.invoke('save-app-settings', { developerMode: true });
-        } else if (aboutTapCount >= 2 && aboutDevHint) {
+        } else if (aboutTapCount >= 3 && aboutDevHint) {
           const left = 5 - aboutTapCount;
-          aboutDevHint.textContent = `${left} more click${left === 1 ? '' : 's'} to unlock Developer Mode`;
+          aboutDevHint.textContent = `${left} more click${left === 1 ? '' : 's'} to become a developer`;
+        } else if (aboutDevHint) {
+          aboutDevHint.textContent = '';
         }
       });
     }
