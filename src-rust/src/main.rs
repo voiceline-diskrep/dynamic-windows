@@ -1802,7 +1802,8 @@ fn main() {
             let pos = mon.position();
             let scale = mon.scale_factor();
             if initial_onboarding_done {
-                (pos.x, pos.y, size.width, size.height, scale)
+                // Use height - 1 so Windows Shell/DWM never classifies the overlay as an Alt+Tab fullscreen app
+                (pos.x, pos.y, size.width, size.height.saturating_sub(1), scale)
             } else {
                 let phys_w = (ISLAND_W * scale).round() as u32;
                 let phys_h = (ISLAND_H * scale).round() as u32;
@@ -1836,7 +1837,7 @@ fn main() {
         .with_resizable(false)
         .with_skip_taskbar(true)
         .with_undecorated_shadow(false)
-        .with_visible(true)
+        .with_visible(false)
         .build(&event_loop)
         .expect("Failed to create overlay window");
 
@@ -1844,6 +1845,7 @@ fn main() {
     overlay_hwnd.store(hwnd_raw, Ordering::SeqCst);
     let _ = island_window.set_ignore_cursor_events(true);
     sys_win::apply_overlay_styles(hwnd_raw);
+    sys_win::show_overlay_no_activate(hwnd_raw);
 
     let p_ipc = proxy.clone();
     let p_dd = proxy.clone();
@@ -1890,6 +1892,8 @@ fn main() {
         .build(&island_window)
         .expect("Failed to initialize WebView2");
     allow_webview_microphone(&island_webview);
+    sys_win::apply_overlay_styles(hwnd_raw);
+    sys_win::show_overlay_no_activate(hwnd_raw);
 
     // System Tray
     let tray_menu = Menu::new();
@@ -2439,9 +2443,11 @@ fn main() {
                     let _ = island_window.set_ignore_cursor_events(ignore);
                 }
                 UserEvent::SetOverlayVisible(visible) => {
-                    island_window.set_visible(visible);
                     if visible {
-                        island_window.set_always_on_top(true);
+                        sys_win::apply_overlay_styles(island_window.hwnd());
+                        sys_win::show_overlay_no_activate(island_window.hwnd());
+                    } else {
+                        island_window.set_visible(false);
                     }
                 }
                 UserEvent::SetOnboardingFullscreen(full) => {
@@ -2449,13 +2455,17 @@ fn main() {
                         if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
                             let sz = mon.size();
                             let pos = mon.position();
-                            island_window.set_outer_position(pos);
-                            island_window.set_inner_size(sz);
+                            sys_win::set_overlay_bounds_atomic(
+                                island_window.hwnd(),
+                                pos.x,
+                                pos.y,
+                                sz.width as i32,
+                                sz.height.saturating_sub(1) as i32,
+                            );
                         }
                         state.ignore_mouse.store(false, Ordering::SeqCst);
                         let _ = island_window.set_ignore_cursor_events(false);
-                        island_window.set_visible(true);
-                        island_window.set_always_on_top(true);
+                        sys_win::show_overlay_no_activate(island_window.hwnd());
                         island_window.set_focus();
                     } else {
                         if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
@@ -2463,9 +2473,15 @@ fn main() {
                             let pos = mon.position();
                             let scale = mon.scale_factor();
                             let phys_w = (ISLAND_W * scale).round() as i32;
+                            let phys_h = (ISLAND_H * scale).round() as i32;
                             let cx = pos.x + (sz.width as i32 - phys_w) / 2;
-                            island_window.set_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H));
-                            island_window.set_outer_position(PhysicalPosition::new(cx, pos.y));
+                            sys_win::set_overlay_bounds_atomic(
+                                island_window.hwnd(),
+                                cx,
+                                pos.y,
+                                phys_w,
+                                phys_h,
+                            );
                         }
                     }
                 }
@@ -2474,22 +2490,32 @@ fn main() {
                         if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
                             let sz = mon.size();
                             let pos = mon.position();
-                            island_window.set_outer_position(pos);
-                            island_window.set_inner_size(sz);
+                            sys_win::set_overlay_bounds_atomic(
+                                island_window.hwnd(),
+                                pos.x,
+                                pos.y,
+                                sz.width as i32,
+                                sz.height.saturating_sub(1) as i32,
+                            );
                         }
                         state.ignore_mouse.store(true, Ordering::SeqCst);
                         let _ = island_window.set_ignore_cursor_events(true);
-                        island_window.set_visible(true);
-                        island_window.set_always_on_top(true);
+                        sys_win::show_overlay_no_activate(island_window.hwnd());
                     } else {
                         if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
                             let sz = mon.size();
                             let pos = mon.position();
                             let scale = mon.scale_factor();
                             let phys_w = (ISLAND_W * scale).round() as i32;
+                            let phys_h = (ISLAND_H * scale).round() as i32;
                             let cx = pos.x + (sz.width as i32 - phys_w) / 2;
-                            island_window.set_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H));
-                            island_window.set_outer_position(PhysicalPosition::new(cx, pos.y));
+                            sys_win::set_overlay_bounds_atomic(
+                                island_window.hwnd(),
+                                cx,
+                                pos.y,
+                                phys_w,
+                                phys_h,
+                            );
                         }
                     }
                 }
@@ -2664,8 +2690,8 @@ fn main() {
                         let cur = state.game_mode_enabled.load(Ordering::SeqCst);
                         set_game_mode(&state, &proxy, !cur, "shortcut");
                     } else if id == hk_untuck_id {
-                        island_window.set_visible(true);
-                        island_window.set_always_on_top(true);
+                        sys_win::apply_overlay_styles(island_window.hwnd());
+                        sys_win::show_overlay_no_activate(island_window.hwnd());
                         dispatch_to_webview(&island_webview, "untuck-island", &Value::Null);
                     } else if id == hk_tuck_id {
                         dispatch_to_webview(&island_webview, "toggle-tuck", &Value::Null);

@@ -4824,6 +4824,14 @@ function animate(now) {
   const dt = rawDt > 0.06 ? (1 / 120) : Math.min(rawDt, 0.05);
   lastTime = now;
   currentDt = dt;
+  if (startupIntroActive) {
+    if (!startupIntroFrameReady) {
+      startupIntroFrameReady = true;
+    } else {
+      const stepMs = Math.max(4, Math.min(dt * 1000, 24));
+      startupIntroElapsedMs += stepMs;
+    }
+  }
   if (currentView === 'resources' && animProgress > 0.05) {
     stepResourceAnimations(now, dt);
   }
@@ -5032,7 +5040,9 @@ function animate(now) {
       snap.hasActiveTumbler ||
       snap.isDraggingOver ||
       snap.isDraggingVolume ||
-      snap.shelfDragCandidate;
+      snap.shelfDragCandidate ||
+      snap.powerPopupActive ||
+      snap.startupIntroActive;
 
     if (needsNativeHighFps) {
       requestFrame();
@@ -5863,13 +5873,6 @@ function render() {
 
   if (startupIntroActive) {
     hideNotesDocOverlay();
-    // Advance intro strictly by clamped frame dt so WebView2 startup hiccups never skip frames
-    if (!startupIntroFrameReady) {
-      startupIntroFrameReady = true;
-    } else {
-      const stepMs = Math.max(4, Math.min(currentDt * 1000, 28));
-      startupIntroElapsedMs += stepMs;
-    }
     const elapsed = startupIntroElapsedMs;
     const enterDur = 460;
     const holdEnd = 1280;
