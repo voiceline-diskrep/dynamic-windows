@@ -954,6 +954,7 @@ function switchTab(newView) {
   previousView = currentView;
   currentView = newView;
   tabTransitionStartTime = performance.now();
+  try { ipcRenderer.send('set-active-view', newView); } catch (e) {}
   isNavPillAnimating = true;
   if (typeof requestFrame === 'function') requestFrame();
 }
@@ -3034,6 +3035,7 @@ canvas.addEventListener('mousemove', (e) => {
           targetProgress = 0.0;
           currentView = 'home';
           previousView = 'home';
+          try { ipcRenderer.send('set-active-view', 'home'); } catch (e) {}
           tabTransitionStartTime = 0;
           navIndicatorX = null;
           navIndicatorW = null;

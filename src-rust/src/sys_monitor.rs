@@ -6,6 +6,8 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use windows::core::{GUID, PWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -90,6 +92,8 @@ pub struct SystemResourceMonitor {
     prev_net_out: u64,
     prev_net_at: Option<Instant>,
     last_gpu_at: Option<Instant>,
+    gpu_pct_x10: Arc<AtomicU32>,
+    gpu_in_flight: Arc<AtomicBool>,
     pub latest: ResourceSnapshot,
 }
 
@@ -103,6 +107,8 @@ impl SystemResourceMonitor {
             prev_net_out: 0,
             prev_net_at: None,
             last_gpu_at: None,
+            gpu_pct_x10: Arc::new(AtomicU32::new(0)),
+            gpu_in_flight: Arc::new(AtomicBool::new(false)),
             latest: ResourceSnapshot::empty(),
         };
         m.poll(false);
@@ -210,17 +216,23 @@ impl SystemResourceMonitor {
         self.prev_net_out = nout;
         self.prev_net_at = Some(now);
 
-        // 4. GPU (optional, throttled to every 8s only when Resources view is active)
+        // 4. GPU (optional, async every 3s only when Resources view is active so 1s poll never stalls)
+        self.latest.gpu_pct = (self.gpu_pct_x10.load(Ordering::Relaxed) as f64) / 10.0;
         if include_gpu {
             let due = self
                 .last_gpu_at
-                .map(|t| now.duration_since(t).as_secs() >= 8)
+                .map(|t| now.duration_since(t).as_secs() >= 3)
                 .unwrap_or(true);
-            if due {
+            if due && !self.gpu_in_flight.swap(true, Ordering::SeqCst) {
                 self.last_gpu_at = Some(now);
-                if let Some(g) = Self::query_gpu_pct() {
-                    self.latest.gpu_pct = g;
-                }
+                let out_val = self.gpu_pct_x10.clone();
+                let in_flight = self.gpu_in_flight.clone();
+                std::thread::spawn(move || {
+                    if let Some(g) = Self::query_gpu_pct() {
+                        out_val.store((g * 10.0).round() as u32, Ordering::Relaxed);
+                    }
+                    in_flight.store(false, Ordering::SeqCst);
+                });
             }
         }
 

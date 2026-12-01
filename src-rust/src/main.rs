@@ -1150,12 +1150,15 @@ fn handle_ipc_message(
         }
         "set-active-view" => {
             let v = arg0.as_str().unwrap_or("");
-            state
-                .resources_view_active
-                .store(v == "resources", Ordering::SeqCst);
+            let is_res = v == "resources";
+            let was_res = state.resources_view_active.swap(is_res, Ordering::SeqCst);
             state
                 .screentime_view_active
                 .store(v == "screentime", Ordering::SeqCst);
+            if is_res && !was_res {
+                let snap = state.resources.lock().unwrap().poll(true).to_json();
+                let _ = proxy.send_event(UserEvent::ResourcesUpdated(snap));
+            }
         }
         "trim-idle-memory" => {
             let _ = proxy.send_event(UserEvent::TrimIdleMemory);
@@ -2206,8 +2209,8 @@ fn main() {
                     let _ = p.send_event(UserEvent::TrimIdleMemory);
                 }
 
-                // System Resources poll (every 2s when Resources tab is open or Always Show is enabled)
-                if now.duration_since(last_res) >= Duration::from_secs(2) {
+                // System Resources poll (every 1s when Resources tab is open or Always Show is enabled)
+                if now.duration_since(last_res) >= Duration::from_secs(1) {
                     last_res = now;
                     let view_open = res_view_ref.load(Ordering::SeqCst);
                     let always_show = cfg_ref
