@@ -830,12 +830,9 @@
     }
 
     .cselect-menu {
-      position: absolute;
-      left: 0;
-      right: 0;
-      top: calc(100% + 5px);
-      z-index: 900;
-      background: rgba(36, 36, 40, 0.96);
+      position: fixed;
+      z-index: 99999;
+      background: rgba(36, 36, 40, 0.97);
       backdrop-filter: blur(22px);
       -webkit-backdrop-filter: blur(22px);
       border: 1px solid rgba(255, 255, 255, 0.14);
@@ -843,7 +840,7 @@
       padding: 4px;
       max-height: 210px;
       overflow-y: auto;
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.10);
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
@@ -852,10 +849,19 @@
       transition: opacity 150ms ease, transform 240ms var(--spring), visibility 150ms;
     }
 
-    .cselect.open .cselect-menu {
+    .cselect-menu.open {
       opacity: 1;
       visibility: visible;
       pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+
+    .cselect-menu.open-up {
+      transform-origin: bottom center;
+      transform: translateY(6px) scale(0.96);
+    }
+
+    .cselect-menu.open-up.open {
       transform: translateY(0) scale(1);
     }
 
@@ -2144,17 +2150,44 @@
     }
 
     function closeAllCustomDropdowns(exceptEl = null) {
-      document.querySelectorAll('.cselect.open').forEach(el => {
-        if (el !== exceptEl) el.classList.remove('open');
+      slotDropdownInstances.forEach(inst => {
+        if (inst.host !== exceptEl) {
+          inst.host.classList.remove('open');
+          inst.menu.classList.remove('open', 'open-up');
+        }
       });
     }
 
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('.cselect')) closeAllCustomDropdowns();
+      if (!e.target.closest('.cselect') && !e.target.closest('.cselect-menu')) closeAllCustomDropdowns();
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') closeAllCustomDropdowns();
     });
+    if (contentArea) {
+      contentArea.addEventListener('scroll', () => closeAllCustomDropdowns(), { passive: true });
+    }
+    window.addEventListener('resize', () => closeAllCustomDropdowns());
+
+    function positionCustomDropdownMenu(trigger, menu) {
+      const rect = trigger.getBoundingClientRect();
+      const menuMaxH = 210;
+      const spaceBelow = window.innerHeight - rect.bottom - 10;
+      const openUp = spaceBelow < 140 && rect.top > spaceBelow;
+      menu.style.width = `${Math.max(rect.width, 160)}px`;
+      menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 160) - 8))}px`;
+      if (openUp) {
+        menu.classList.add('open-up');
+        menu.style.top = 'auto';
+        menu.style.bottom = `${window.innerHeight - rect.top + 5}px`;
+        menu.style.maxHeight = `${Math.min(menuMaxH, rect.top - 12)}px`;
+      } else {
+        menu.classList.remove('open-up');
+        menu.style.bottom = 'auto';
+        menu.style.top = `${rect.bottom + 5}px`;
+        menu.style.maxHeight = `${Math.min(menuMaxH, Math.max(110, spaceBelow))}px`;
+      }
+    }
 
     function initCustomSlotDropdowns() {
       if (slotDropdownInstances.length > 0) return;
@@ -2167,6 +2200,7 @@
 
         const menu = document.createElement('div');
         menu.className = 'cselect-menu';
+        document.body.appendChild(menu);
 
         const inst = {
           host,
@@ -2195,6 +2229,7 @@
           btn.addEventListener('click', async () => {
             inst.setValue(w.id);
             host.classList.remove('open');
+            menu.classList.remove('open', 'open-up');
             if (typeof soundFX !== 'undefined') soundFX.play('tap', true);
             await handleSlotDropdownChanged();
           });
@@ -2205,12 +2240,18 @@
           e.stopPropagation();
           const willOpen = !host.classList.contains('open');
           closeAllCustomDropdowns(host);
-          host.classList.toggle('open', willOpen);
+          if (willOpen) {
+            positionCustomDropdownMenu(trigger, menu);
+            host.classList.add('open');
+            menu.classList.add('open');
+          } else {
+            host.classList.remove('open');
+            menu.classList.remove('open', 'open-up');
+          }
           if (typeof soundFX !== 'undefined') soundFX.play('tap', true);
         });
 
         host.appendChild(trigger);
-        host.appendChild(menu);
         slotDropdownInstances.push(inst);
       });
     }
