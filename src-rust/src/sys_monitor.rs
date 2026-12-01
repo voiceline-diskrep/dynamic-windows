@@ -17,7 +17,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiGetDevicePropertyW, DIGCF_PRESENT, SP_DEVINFO_DATA,
 };
 use windows::Win32::Devices::Properties::{DEVPROPTYPE, DEVPROPKEY};
-use windows::Win32::Foundation::{CloseHandle, BOOL, FILETIME, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, FILETIME, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
@@ -40,8 +40,9 @@ use windows::Win32::UI::Shell::{
     SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, DrawIconEx, EnumChildWindows, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, DI_NORMAL,
+    DestroyIcon, DrawIconEx, EnumChildWindows, GetClassLongPtrW, GetForegroundWindow,
+    GetWindowTextW, GetWindowThreadProcessId, SendMessageTimeoutW, DI_NORMAL, GCLP_HICON,
+    GCLP_HICONSM, HICON, ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG, WM_GETICON,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -617,7 +618,7 @@ pub fn friendly_app_name(raw_stem: &str) -> Option<String> {
         "zen" => return Some("Zen Browser".into()),
         "explorer" => return Some("File Explorer".into()),
         "discord" => return Some("Discord".into()),
-        "whatsapp" => return Some("WhatsApp".into()),
+        "whatsapp" | "whatsapp.root" | "whatsapp.native" => return Some("WhatsApp".into()),
         "telegram" => return Some("Telegram".into()),
         "slack" => return Some("Slack".into()),
         "teams" | "ms-teams" => return Some("Teams".into()),
@@ -742,32 +743,14 @@ fn pid_to_exe_and_stem(pid: u32) -> Option<(String, String)> {
     }
 }
 
-fn extract_exe_icon_data_url(exe_path: &str) -> Option<String> {
-    if exe_path.is_empty() || !Path::new(exe_path).exists() {
+fn hicon_to_data_url(hicon: HICON) -> Option<String> {
+    if hicon.is_invalid() {
         return None;
     }
-    let wide: Vec<u16> = std::ffi::OsStr::new(exe_path)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
     unsafe {
-        let mut sfi = SHFILEINFOW::default();
-        let res = SHGetFileInfoW(
-            PCWSTR(wide.as_ptr()),
-            windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
-            Some(&mut sfi),
-            std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_LARGEICON,
-        );
-        if res == 0 || sfi.hIcon.is_invalid() {
-            return None;
-        }
-        let hicon = sfi.hIcon;
-
         let size: i32 = 32;
         let hdc = CreateCompatibleDC(None);
         if hdc.is_invalid() {
-            let _ = DestroyIcon(hicon);
             return None;
         }
 
@@ -787,12 +770,10 @@ fn extract_exe_icon_data_url(exe_path: &str) -> Option<String> {
         let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
         let Ok(hbmp) = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) else {
             let _ = DeleteDC(hdc);
-            let _ = DestroyIcon(hicon);
             return None;
         };
         if hbmp.is_invalid() || bits_ptr.is_null() {
             let _ = DeleteDC(hdc);
-            let _ = DestroyIcon(hicon);
             return None;
         }
 
@@ -802,10 +783,10 @@ fn extract_exe_icon_data_url(exe_path: &str) -> Option<String> {
 
         let drawn = DrawIconEx(hdc, 0, 0, hicon, size, size, 0, None, DI_NORMAL).is_ok();
         let mut rgba = vec![0u8; byte_len];
+        let mut has_rgb = false;
         if drawn {
             let src = std::slice::from_raw_parts(bits_ptr as *const u8, byte_len);
             let mut has_alpha = false;
-            let mut has_rgb = false;
             for i in (0..byte_len).step_by(4) {
                 let b = src[i];
                 let g = src[i + 1];
@@ -834,9 +815,8 @@ fn extract_exe_icon_data_url(exe_path: &str) -> Option<String> {
         SelectObject(hdc, old);
         let _ = DeleteObject(hbmp);
         let _ = DeleteDC(hdc);
-        let _ = DestroyIcon(hicon);
 
-        if !drawn {
+        if !drawn || !has_rgb {
             return None;
         }
 
@@ -851,6 +831,273 @@ fn extract_exe_icon_data_url(exe_path: &str) -> Option<String> {
         let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
         Some(format!("data:image/png;base64,{}", b64))
     }
+}
+
+fn extract_exe_icon_data_url(file_path: &str) -> Option<String> {
+    if file_path.is_empty() || !Path::new(file_path).exists() {
+        return None;
+    }
+    let wide: Vec<u16> = std::ffi::OsStr::new(file_path)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut sfi = SHFILEINFOW::default();
+        let res = SHGetFileInfoW(
+            PCWSTR(wide.as_ptr()),
+            windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&mut sfi),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        if res == 0 || sfi.hIcon.is_invalid() {
+            return None;
+        }
+        let data = hicon_to_data_url(sfi.hIcon);
+        let _ = DestroyIcon(sfi.hIcon);
+        data
+    }
+}
+
+fn extract_hwnd_icon_data_url(hwnd: HWND) -> Option<String> {
+    if hwnd.0.is_null() {
+        return None;
+    }
+    unsafe {
+        for kind in [ICON_BIG, ICON_SMALL2, ICON_SMALL] {
+            let mut res: usize = 0;
+            let ok = SendMessageTimeoutW(
+                hwnd,
+                WM_GETICON,
+                WPARAM(kind as usize),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                60,
+                Some(&mut res),
+            );
+            if ok.0 != 0 && res != 0 {
+                if let Some(url) = hicon_to_data_url(HICON(res as *mut _)) {
+                    return Some(url);
+                }
+            }
+        }
+        for idx in [GCLP_HICON, GCLP_HICONSM] {
+            let h = GetClassLongPtrW(hwnd, idx);
+            if h != 0 {
+                if let Some(url) = hicon_to_data_url(HICON(h as *mut _)) {
+                    return Some(url);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_uwp_package_logo_data_url(exe_path: &str) -> Option<String> {
+    let lower_path = exe_path.to_lowercase();
+    if !lower_path.contains("windowsapps") {
+        return None;
+    }
+    let mut cur = Path::new(exe_path).parent()?;
+    for _ in 0..3 {
+        for sub in ["Assets", "Images", "assets", "images"] {
+            let dir = cur.join(sub);
+            if !dir.is_dir() {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut best: Option<(i32, PathBuf)> = None;
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if !ext.eq_ignore_ascii_case("png") {
+                    continue;
+                }
+                let name = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if name.contains("wide")
+                    || name.contains("splash")
+                    || name.contains("badge")
+                    || name.contains("contrast-white")
+                    || name.contains("contrast-black")
+                {
+                    continue;
+                }
+                let mut score = 0;
+                if name.contains("square44x44logo") || name.contains("applist") {
+                    score += 50;
+                } else if name.contains("storelogo") || name.contains("square150x150") {
+                    score += 35;
+                } else if name.contains("logo") || name.contains("icon") {
+                    score += 20;
+                } else {
+                    continue;
+                }
+                if name.contains("targetsize-48") || name.contains("targetsize-32") || name.contains("scale-200") {
+                    score += 20;
+                } else if name.contains("scale-100") || name.contains("targetsize-24") {
+                    score += 10;
+                }
+                if name.contains("altform-unplated") {
+                    score += 15;
+                }
+                if best.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) {
+                    best = Some((score, p));
+                }
+            }
+            if let Some((_, logo_path)) = best {
+                if let Ok(bytes) = fs::read(&logo_path) {
+                    if !bytes.is_empty() && bytes.len() <= 256 * 1024 {
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                        return Some(format!("data:image/png;base64,{}", b64));
+                    }
+                }
+            }
+        }
+        cur = match cur.parent() {
+            Some(p) => p,
+            None => break,
+        };
+    }
+    None
+}
+
+fn find_running_exe_for_app(target_app: &str) -> Option<String> {
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return None;
+        };
+        let mut pe = PROCESSENTRY32W::default();
+        pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut found: Option<String> = None;
+        if Process32FirstW(snap, &mut pe).is_ok() {
+            loop {
+                if let Some((exe, stem)) = pid_to_exe_and_stem(pe.th32ProcessID) {
+                    if let Some(friendly) = friendly_app_name(&stem) {
+                        if friendly.eq_ignore_ascii_case(target_app) {
+                            found = Some(exe);
+                            break;
+                        }
+                    }
+                }
+                if Process32NextW(snap, &mut pe).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
+fn scan_shortcuts_dir(dir: &Path, target_lower: &str, depth: u8) -> Option<PathBuf> {
+    if depth == 0 || !dir.is_dir() {
+        return None;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return None;
+    };
+    let mut partial: Option<PathBuf> = None;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(hit) = scan_shortcuts_dir(&p, target_lower, depth - 1) {
+                return Some(hit);
+            }
+        } else if p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("lnk"))
+            .unwrap_or(false)
+        {
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if stem == target_lower {
+                return Some(p);
+            }
+            if partial.is_none()
+                && (stem.contains(target_lower)
+                    || (target_lower == "vs code" && stem.contains("visual studio code"))
+                    || (target_lower == "chrome" && stem.contains("google chrome"))
+                    || (target_lower == "edge" && stem.contains("microsoft edge")))
+            {
+                partial = Some(p);
+            }
+        }
+    }
+    partial
+}
+
+fn find_start_menu_shortcut_for_app(target_app: &str) -> Option<String> {
+    let target_lower = target_app.trim().to_lowercase();
+    if target_lower.len() < 2 {
+        return None;
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        roots.push(PathBuf::from(appdata).join("Microsoft\\Windows\\Start Menu\\Programs"));
+    }
+    if let Ok(progdata) = std::env::var("ProgramData") {
+        roots.push(PathBuf::from(progdata).join("Microsoft\\Windows\\Start Menu\\Programs"));
+    }
+    if let Ok(userprofile) = std::env::var("USERPROFILE") {
+        roots.push(PathBuf::from(userprofile).join("Desktop"));
+    }
+    for root in roots {
+        if let Some(p) = scan_shortcuts_dir(&root, &target_lower, 3) {
+            return Some(p.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
+fn resolve_icon_for_app(
+    app_name: &str,
+    exe_path: Option<&str>,
+    hwnd: Option<HWND>,
+) -> Option<String> {
+    if let Some(p) = exe_path {
+        if !p.is_empty() {
+            if let Some(uwp) = extract_uwp_package_logo_data_url(p) {
+                return Some(uwp);
+            }
+            if let Some(ico) = extract_exe_icon_data_url(p) {
+                return Some(ico);
+            }
+        }
+    }
+    if let Some(h) = hwnd {
+        if let Some(ico) = extract_hwnd_icon_data_url(h) {
+            return Some(ico);
+        }
+    }
+    if exe_path.map(|s| s.is_empty()).unwrap_or(true) {
+        if let Some(running_exe) = find_running_exe_for_app(app_name) {
+            if let Some(uwp) = extract_uwp_package_logo_data_url(&running_exe) {
+                return Some(uwp);
+            }
+            if let Some(ico) = extract_exe_icon_data_url(&running_exe) {
+                return Some(ico);
+            }
+        }
+    }
+    if let Some(lnk) = find_start_menu_shortcut_for_app(app_name) {
+        if let Some(ico) = extract_exe_icon_data_url(&lnk) {
+            return Some(ico);
+        }
+    }
+    None
 }
 
 struct ChildPidSearch {
@@ -878,6 +1125,7 @@ pub struct ScreenTimeMonitor {
     app_icon_tried: HashSet<String>,
     hourly_seconds: [u64; 24],
     dirty_ticks: u32,
+    backfill_done: bool,
 }
 
 impl ScreenTimeMonitor {
@@ -886,8 +1134,6 @@ impl ScreenTimeMonitor {
         let (today, _) = local_date_and_hour();
         let mut app_seconds = HashMap::new();
         let mut app_exe_paths = HashMap::new();
-        let mut app_icons = HashMap::new();
-        let mut app_icon_tried = HashSet::new();
         let mut hourly_seconds = [0u64; 24];
         if let Ok(raw) = fs::read_to_string(&file_path) {
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
@@ -905,13 +1151,7 @@ impl ScreenTimeMonitor {
                         for (k, val) in paths {
                             if let Some(p) = val.as_str() {
                                 if let Some(clean) = friendly_app_name(k) {
-                                    app_exe_paths.insert(clean.clone(), p.to_string());
-                                    if app_icons.len() < 24 && !app_icon_tried.contains(&clean) {
-                                        app_icon_tried.insert(clean.clone());
-                                        if let Some(icon) = extract_exe_icon_data_url(p) {
-                                            app_icons.insert(clean, icon);
-                                        }
-                                    }
+                                    app_exe_paths.insert(clean, p.to_string());
                                 }
                             }
                         }
@@ -931,14 +1171,37 @@ impl ScreenTimeMonitor {
             date_key: today,
             app_seconds,
             app_exe_paths,
-            app_icons,
-            app_icon_tried,
+            app_icons: HashMap::new(),
+            app_icon_tried: HashSet::new(),
             hourly_seconds,
             dirty_ticks: 0,
+            backfill_done: false,
         }
     }
 
-    fn foreground_app_info() -> Option<(String, String)> {
+    fn backfill_missing_icons(&mut self) {
+        if self.backfill_done {
+            return;
+        }
+        self.backfill_done = true;
+        let mut list: Vec<(String, u64)> = self
+            .app_seconds
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        list.sort_by(|a, b| b.1.cmp(&a.1));
+        for (app, _) in list.into_iter().take(10) {
+            if self.app_icons.contains_key(&app) || self.app_icons.len() >= 32 {
+                continue;
+            }
+            let saved_exe = self.app_exe_paths.get(&app).map(|s| s.as_str());
+            if let Some(icon) = resolve_icon_for_app(&app, saved_exe, None) {
+                self.app_icons.insert(app, icon);
+            }
+        }
+    }
+
+    fn foreground_app_info() -> Option<(String, String, HWND)> {
         unsafe {
             let hwnd = GetForegroundWindow();
             if hwnd.0.is_null() {
@@ -971,7 +1234,7 @@ impl ScreenTimeMonitor {
                     if wlen > 0 {
                         let title = String::from_utf16_lossy(&wbuf[..wlen as usize]).trim().to_string();
                         if !title.is_empty() {
-                            return Some((title, exe_path));
+                            return Some((title, exe_path, hwnd));
                         }
                     }
                     return None;
@@ -979,11 +1242,12 @@ impl ScreenTimeMonitor {
             }
 
             let name = friendly_app_name(&stem)?;
-            Some((name, exe_path))
+            Some((name, exe_path, hwnd))
         }
     }
 
     pub fn tick(&mut self, delta_secs: u64) {
+        self.backfill_missing_icons();
         let (today, hour) = local_date_and_hour();
         if today != self.date_key {
             self.date_key = today;
@@ -999,15 +1263,20 @@ impl ScreenTimeMonitor {
             return;
         }
         let clamped = delta_secs.min(10);
-        if let Some((app, exe_path)) = Self::foreground_app_info() {
+        if let Some((app, exe_path, hwnd)) = Self::foreground_app_info() {
             *self.app_seconds.entry(app.clone()).or_insert(0) += clamped;
             if !exe_path.is_empty() {
-                self.app_exe_paths.entry(app.clone()).or_insert_with(|| exe_path.clone());
-                if !self.app_icon_tried.contains(&app) && self.app_icons.len() < 32 {
-                    self.app_icon_tried.insert(app.clone());
-                    if let Some(icon) = extract_exe_icon_data_url(&exe_path) {
-                        self.app_icons.insert(app, icon);
-                    }
+                self.app_exe_paths
+                    .entry(app.clone())
+                    .or_insert_with(|| exe_path.clone());
+            }
+            if !self.app_icons.contains_key(&app)
+                && !self.app_icon_tried.contains(&app)
+                && self.app_icons.len() < 32
+            {
+                self.app_icon_tried.insert(app.clone());
+                if let Some(icon) = resolve_icon_for_app(&app, Some(&exe_path), Some(hwnd)) {
+                    self.app_icons.insert(app, icon);
                 }
             }
             self.hourly_seconds[hour] = self.hourly_seconds[hour].saturating_add(clamped);
@@ -1092,6 +1361,7 @@ mod tests {
     fn resolves_friendly_names_and_categories() {
         assert_eq!(friendly_app_name("Code"), Some("VS Code".to_string()));
         assert_eq!(friendly_app_name("msedge"), Some("Edge".to_string()));
+        assert_eq!(friendly_app_name("WhatsApp.Root"), Some("WhatsApp".to_string()));
         assert_eq!(friendly_app_name("LockApp"), None);
         assert_eq!(friendly_app_name("DynamicWindows"), None);
         assert_eq!(categorize_app("VS Code"), "Productivity");
