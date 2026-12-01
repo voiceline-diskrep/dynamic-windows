@@ -1795,23 +1795,23 @@ fn main() {
     let _ = std::fs::create_dir_all(&wv2_dir);
     let mut web_ctx = WebContext::new(Some(wv2_dir));
 
-    // Calculate centered top-of-screen or fullscreen startup-intro coordinates
-    let (init_x, init_y, init_phys_w, init_phys_h, init_scale) =
+    // Always position at centered ISLAND_W strip; during startup intro, extend height to monitor height - 1
+    // so the center greeting rises straight up with zero horizontal shift or resize jump.
+    let (init_x, init_y, init_logical_h, init_scale) =
         if let Some(mon) = event_loop.primary_monitor() {
             let size = mon.size();
             let pos = mon.position();
             let scale = mon.scale_factor();
-            if initial_onboarding_done {
-                // Use height - 1 so Windows Shell/DWM never classifies the overlay as an Alt+Tab fullscreen app
-                (pos.x, pos.y, size.width, size.height.saturating_sub(1), scale)
+            let phys_w = (ISLAND_W * scale).round() as i32;
+            let cx = pos.x + (size.width as i32 - phys_w) / 2;
+            let h_logical = if initial_onboarding_done {
+                ((size.height.saturating_sub(1)) as f64 / scale).max(ISLAND_H)
             } else {
-                let phys_w = (ISLAND_W * scale).round() as u32;
-                let phys_h = (ISLAND_H * scale).round() as u32;
-                let cx = pos.x + (size.width as i32 - phys_w as i32) / 2;
-                (cx, pos.y, phys_w, phys_h, scale)
-            }
+                ISLAND_H
+            };
+            (cx, pos.y, h_logical, scale)
         } else {
-            (440, 0, ISLAND_W as u32, ISLAND_H as u32, 1.0)
+            (440, 0, ISLAND_H, 1.0)
         };
     *overlay_scale.lock().unwrap() = init_scale;
 
@@ -1829,7 +1829,7 @@ fn main() {
 
     let island_window = WindowBuilder::new()
         .with_title("Dynamic Windows")
-        .with_inner_size(tao::dpi::PhysicalSize::new(init_phys_w, init_phys_h))
+        .with_inner_size(LogicalSize::new(ISLAND_W, init_logical_h))
         .with_position(PhysicalPosition::new(init_x, init_y))
         .with_decorations(false)
         .with_transparent(true)
@@ -2455,16 +2455,15 @@ fn main() {
                         if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
                             let sz = mon.size();
                             let pos = mon.position();
-                            sys_win::set_overlay_bounds_atomic(
-                                island_window.hwnd(),
-                                pos.x,
-                                pos.y,
-                                sz.width as i32,
-                                sz.height.saturating_sub(1) as i32,
-                            );
+                            island_window.set_outer_position(pos);
+                            island_window.set_inner_size(tao::dpi::PhysicalSize::new(
+                                sz.width,
+                                sz.height.saturating_sub(1),
+                            ));
                         }
                         state.ignore_mouse.store(false, Ordering::SeqCst);
                         let _ = island_window.set_ignore_cursor_events(false);
+                        sys_win::apply_overlay_styles(island_window.hwnd());
                         sys_win::show_overlay_no_activate(island_window.hwnd());
                         island_window.set_focus();
                     } else {
@@ -2473,15 +2472,10 @@ fn main() {
                             let pos = mon.position();
                             let scale = mon.scale_factor();
                             let phys_w = (ISLAND_W * scale).round() as i32;
-                            let phys_h = (ISLAND_H * scale).round() as i32;
                             let cx = pos.x + (sz.width as i32 - phys_w) / 2;
-                            sys_win::set_overlay_bounds_atomic(
-                                island_window.hwnd(),
-                                cx,
-                                pos.y,
-                                phys_w,
-                                phys_h,
-                            );
+                            island_window.set_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H));
+                            island_window.set_outer_position(PhysicalPosition::new(cx, pos.y));
+                            sys_win::apply_overlay_styles(island_window.hwnd());
                         }
                     }
                 }
@@ -2489,34 +2483,18 @@ fn main() {
                     if full {
                         if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
                             let sz = mon.size();
-                            let pos = mon.position();
-                            sys_win::set_overlay_bounds_atomic(
-                                island_window.hwnd(),
-                                pos.x,
-                                pos.y,
-                                sz.width as i32,
-                                sz.height.saturating_sub(1) as i32,
-                            );
+                            let scale = mon.scale_factor();
+                            let h_logical = ((sz.height.saturating_sub(1)) as f64 / scale).max(ISLAND_H);
+                            island_window.set_inner_size(LogicalSize::new(ISLAND_W, h_logical));
                         }
                         state.ignore_mouse.store(true, Ordering::SeqCst);
                         let _ = island_window.set_ignore_cursor_events(true);
+                        sys_win::apply_overlay_styles(island_window.hwnd());
                         sys_win::show_overlay_no_activate(island_window.hwnd());
                     } else {
-                        if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
-                            let sz = mon.size();
-                            let pos = mon.position();
-                            let scale = mon.scale_factor();
-                            let phys_w = (ISLAND_W * scale).round() as i32;
-                            let phys_h = (ISLAND_H * scale).round() as i32;
-                            let cx = pos.x + (sz.width as i32 - phys_w) / 2;
-                            sys_win::set_overlay_bounds_atomic(
-                                island_window.hwnd(),
-                                cx,
-                                pos.y,
-                                phys_w,
-                                phys_h,
-                            );
-                        }
+                        // Position and width never changed; only trim height back to ISLAND_H so WebView2 resizes seamlessly
+                        island_window.set_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H));
+                        sys_win::apply_overlay_styles(island_window.hwnd());
                     }
                 }
                 UserEvent::TriggerOnboarding => {
