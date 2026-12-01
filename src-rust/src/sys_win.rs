@@ -106,6 +106,8 @@ pub struct BatteryStatus {
     pub has_battery: bool,
     pub percent: u8,
     pub is_charging: bool,
+    pub low_power_mode: bool,
+    pub charge_watts: Option<u32>,
 }
 
 impl BatteryStatus {
@@ -113,8 +115,142 @@ impl BatteryStatus {
         json!({
             "hasBattery": self.has_battery,
             "percent": self.percent,
-            "isCharging": self.is_charging
+            "isCharging": self.is_charging,
+            "lowPowerMode": self.low_power_mode,
+            "chargeWatts": self.charge_watts
         })
+    }
+}
+
+fn query_battery_charge_watts() -> Option<u32> {
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces,
+        SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
+        DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
+        SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+    };
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Power::{
+        BATTERY_STATUS, BATTERY_WAIT_STATUS, IOCTL_BATTERY_QUERY_STATUS, IOCTL_BATTERY_QUERY_TAG,
+    };
+
+    const GUID_DEVCLASS_BATTERY_IFACE: GUID = GUID::from_u128(0x72631e54_78a4_11d0_bcf7_00aa00b7b32a);
+
+    unsafe {
+        let Ok(hdev) = SetupDiGetClassDevsW(
+            Some(&GUID_DEVCLASS_BATTERY_IFACE),
+            None,
+            None,
+            DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+        ) else {
+            return None;
+        };
+
+        let mut total_mw: i64 = 0;
+        let mut idx: u32 = 0;
+        loop {
+            let mut did = SP_DEVICE_INTERFACE_DATA {
+                cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+                ..Default::default()
+            };
+            if SetupDiEnumDeviceInterfaces(hdev, None, &GUID_DEVCLASS_BATTERY_IFACE, idx, &mut did)
+                .is_err()
+            {
+                break;
+            }
+            idx += 1;
+
+            let mut req_size: u32 = 0;
+            let _ = SetupDiGetDeviceInterfaceDetailW(hdev, &did, None, 0, Some(&mut req_size), None);
+            if req_size < 8 || req_size > 2048 {
+                continue;
+            }
+
+            let mut buf = vec![0u8; req_size as usize];
+            let detail_ptr = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
+            (*detail_ptr).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+
+            if SetupDiGetDeviceInterfaceDetailW(
+                hdev,
+                &did,
+                Some(detail_ptr),
+                req_size,
+                None,
+                None,
+            )
+            .is_err()
+            {
+                continue;
+            }
+
+            let path_ptr = (*detail_ptr).DevicePath.as_ptr();
+            let Ok(hbat) = CreateFileW(
+                PCWSTR(path_ptr),
+                0x80000000 | 0x40000000, // GENERIC_READ | GENERIC_WRITE
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            ) else {
+                continue;
+            };
+            if hbat.is_invalid() {
+                continue;
+            }
+
+            let mut wait_zero: u32 = 0;
+            let mut tag: u32 = 0;
+            let mut out_bytes: u32 = 0;
+            let ok_tag = DeviceIoControl(
+                hbat,
+                IOCTL_BATTERY_QUERY_TAG,
+                Some(&wait_zero as *const _ as *const _),
+                std::mem::size_of::<u32>() as u32,
+                Some(&mut tag as *mut _ as *mut _),
+                std::mem::size_of::<u32>() as u32,
+                Some(&mut out_bytes),
+                None,
+            )
+            .is_ok();
+
+            if ok_tag && tag != 0 {
+                let bws = BATTERY_WAIT_STATUS {
+                    BatteryTag: tag,
+                    Timeout: 0,
+                    PowerState: 0,
+                    LowCapacity: 0,
+                    HighCapacity: 0,
+                };
+                let mut bs = BATTERY_STATUS::default();
+                let ok_st = DeviceIoControl(
+                    hbat,
+                    IOCTL_BATTERY_QUERY_STATUS,
+                    Some(&bws as *const _ as *const _),
+                    std::mem::size_of::<BATTERY_WAIT_STATUS>() as u32,
+                    Some(&mut bs as *mut _ as *mut _),
+                    std::mem::size_of::<BATTERY_STATUS>() as u32,
+                    Some(&mut out_bytes),
+                    None,
+                )
+                .is_ok();
+                // BATTERY_UNKNOWN_RATE is 0x80000000 (-2147483648 as i32); positive Rate = charging mW
+                if ok_st && bs.Rate > 500 && bs.Rate < 500_000 {
+                    total_mw += bs.Rate as i64;
+                }
+            }
+            let _ = CloseHandle(hbat);
+        }
+
+        let _ = SetupDiDestroyDeviceInfoList(hdev);
+        if total_mw >= 1000 {
+            Some(((total_mw as f64) / 1000.0).round() as u32)
+        } else {
+            None
+        }
     }
 }
 
@@ -131,10 +267,18 @@ pub fn get_battery_status() -> BatteryStatus {
             };
             let is_charging =
                 has_battery && (sps.ACLineStatus == 1 || (sps.BatteryFlag & 8) != 0);
+            let low_power_mode = has_battery && sps.SystemStatusFlag == 1;
+            let charge_watts = if is_charging {
+                query_battery_charge_watts()
+            } else {
+                None
+            };
             return BatteryStatus {
                 has_battery,
                 percent,
                 is_charging,
+                low_power_mode,
+                charge_watts,
             };
         }
     }
@@ -142,6 +286,8 @@ pub fn get_battery_status() -> BatteryStatus {
         has_battery: false,
         percent: 0,
         is_charging: false,
+        low_power_mode: false,
+        charge_watts: None,
     }
 }
 

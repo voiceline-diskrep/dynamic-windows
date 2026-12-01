@@ -8,28 +8,33 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 use windows::core::{GUID, PWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
     SetupDiGetDevicePropertyW, DIGCF_PRESENT, SP_DEVINFO_DATA,
 };
 use windows::Win32::Devices::Properties::{DEVPROPTYPE, DEVPROPKEY};
-use windows::Win32::Foundation::{CloseHandle, FILETIME};
+use windows::Win32::Foundation::{CloseHandle, BOOL, FILETIME, HWND, LPARAM};
 use windows::Win32::NetworkManagement::IpHelper::{GetIfTable, MIB_IFTABLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{
+    GetLocalTime, GetTickCount, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
 use windows::Win32::System::Threading::{
     GetSystemTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::{
     SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -37,14 +42,28 @@ fn filetime_to_u64(ft: FILETIME) -> u64 {
     ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
 }
 
-fn today_date_key() -> String {
-    // Simple UTC/local day key using Windows local time approximation via chrono-free math
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = secs / 86400;
-    format!("day-{}", days)
+fn local_date_and_hour() -> (String, usize) {
+    unsafe {
+        let st = GetLocalTime();
+        let key = format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay);
+        let hr = (st.wHour as usize).min(23);
+        (key, hr)
+    }
+}
+
+fn is_user_idle_60s() -> bool {
+    unsafe {
+        let mut lii = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        if GetLastInputInfo(&mut lii).as_bool() {
+            let now_tick = GetTickCount();
+            let idle_ms = now_tick.wrapping_sub(lii.dwTime);
+            return idle_ms >= 60_000;
+        }
+    }
+    false
 }
 
 #[derive(Clone, Debug)]
@@ -548,28 +567,218 @@ impl BluetoothMonitor {
 }
 
 // -----------------------------------------------------------------------------
-// Screen Time Tracker (Foreground App Usage, Daily Midnight Reset, Local JSON)
+// Screen Time Tracker (AFK-Aware, Friendly App Names, Categories & Hourly Chart)
 // -----------------------------------------------------------------------------
+
+pub fn friendly_app_name(raw_stem: &str) -> Option<String> {
+    let trim = raw_stem.trim();
+    if trim.is_empty() {
+        return None;
+    }
+    let lower = trim.to_lowercase();
+    match lower.as_str() {
+        "dynamicwindows"
+        | "lockapp"
+        | "logonui"
+        | "searchhost"
+        | "searchapp"
+        | "startmenuexperiencehost"
+        | "shellexperiencehost"
+        | "textinputhost"
+        | "dwm"
+        | "csrss"
+        | "sihost"
+        | "taskhostw"
+        | "ApplicationFrameHost"
+        | "applicationframehost" => return None,
+        "code" | "code - insiders" => return Some("VS Code".into()),
+        "cursor" => return Some("Cursor".into()),
+        "antigravity" => return Some("Antigravity".into()),
+        "devenv" => return Some("Visual Studio".into()),
+        "idea64" => return Some("IntelliJ IDEA".into()),
+        "pycharm64" => return Some("PyCharm".into()),
+        "webstorm64" => return Some("WebStorm".into()),
+        "windowsterminal" | "wt" | "powershell" | "pwsh" | "cmd" => return Some("Terminal".into()),
+        "chrome" => return Some("Chrome".into()),
+        "msedge" => return Some("Edge".into()),
+        "brave" => return Some("Brave".into()),
+        "firefox" => return Some("Firefox".into()),
+        "opera" => return Some("Opera".into()),
+        "arc" => return Some("Arc".into()),
+        "vivaldi" => return Some("Vivaldi".into()),
+        "zen" => return Some("Zen Browser".into()),
+        "explorer" => return Some("File Explorer".into()),
+        "discord" => return Some("Discord".into()),
+        "whatsapp" => return Some("WhatsApp".into()),
+        "telegram" => return Some("Telegram".into()),
+        "slack" => return Some("Slack".into()),
+        "teams" | "ms-teams" => return Some("Teams".into()),
+        "zoom" => return Some("Zoom".into()),
+        "spotify" => return Some("Spotify".into()),
+        "itunes" | "applemusic" => return Some("Apple Music".into()),
+        "vlc" => return Some("VLC".into()),
+        "obs64" | "obs32" => return Some("OBS Studio".into()),
+        "steam" | "steamwebhelper" => return Some("Steam".into()),
+        "epicgameslauncher" => return Some("Epic Games".into()),
+        "robloxplayerbeta" => return Some("Roblox".into()),
+        "robloxstudiobeta" => return Some("Roblox Studio".into()),
+        "javaw" => return Some("Minecraft / Java".into()),
+        "valorant-win64-shipping" | "valorant" => return Some("Valorant".into()),
+        "cs2" => return Some("Counter-Strike 2".into()),
+        "winword" => return Some("Word".into()),
+        "excel" => return Some("Excel".into()),
+        "powerpnt" => return Some("PowerPoint".into()),
+        "onenote" => return Some("OneNote".into()),
+        "outlook" | "olk" => return Some("Outlook".into()),
+        "notion" => return Some("Notion".into()),
+        "obsidian" => return Some("Obsidian".into()),
+        "figma" => return Some("Figma".into()),
+        "photoshop" => return Some("Photoshop".into()),
+        "premiere pro" | "adobe premiere pro" => return Some("Premiere Pro".into()),
+        "blender" => return Some("Blender".into()),
+        "snippingtool" | "screenclippinghost" => return Some("Snipping Tool".into()),
+        "taskmgr" => return Some("Task Manager".into()),
+        "systemsettings" => return Some("Settings".into()),
+        "notepad" => return Some("Notepad".into()),
+        _ => {}
+    }
+
+    // Capitalize first char cleanly if stem is all lowercase
+    let mut chars = trim.chars();
+    let Some(first) = chars.next() else {
+        return None;
+    };
+    if trim.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+        Some(format!("{}{}", first.to_uppercase(), chars.as_str().replace('_', " ")))
+    } else {
+        Some(trim.to_string())
+    }
+}
+
+pub fn categorize_app(app_name: &str) -> &'static str {
+    let l = app_name.to_lowercase();
+    if l.contains("chrome")
+        || l.contains("edge")
+        || l.contains("brave")
+        || l.contains("firefox")
+        || l.contains("opera")
+        || l.contains("arc")
+        || l.contains("vivaldi")
+        || l.contains("browser")
+    {
+        "Browsers"
+    } else if l.contains("code")
+        || l.contains("cursor")
+        || l.contains("antigravity")
+        || l.contains("studio")
+        || l.contains("terminal")
+        || l.contains("word")
+        || l.contains("excel")
+        || l.contains("powerpoint")
+        || l.contains("onenote")
+        || l.contains("outlook")
+        || l.contains("notion")
+        || l.contains("obsidian")
+        || l.contains("figma")
+        || l.contains("photoshop")
+        || l.contains("blender")
+        || l.contains("notepad")
+        || l.contains("idea")
+        || l.contains("pycharm")
+    {
+        "Productivity"
+    } else if l.contains("discord")
+        || l.contains("whatsapp")
+        || l.contains("telegram")
+        || l.contains("slack")
+        || l.contains("teams")
+        || l.contains("zoom")
+    {
+        "Social"
+    } else if l.contains("spotify")
+        || l.contains("music")
+        || l.contains("vlc")
+        || l.contains("steam")
+        || l.contains("epic")
+        || l.contains("roblox")
+        || l.contains("valorant")
+        || l.contains("counter-strike")
+        || l.contains("minecraft")
+    {
+        "Entertainment"
+    } else {
+        "Other"
+    }
+}
+
+fn pid_to_stem(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        let ok =
+            QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+                .is_ok();
+        let _ = CloseHandle(h);
+        if !ok || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        Path::new(&full)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+    }
+}
+
+struct ChildPidSearch {
+    host_pid: u32,
+    found_pid: u32,
+}
+
+unsafe extern "system" fn enum_uwp_child_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let st = &mut *(lparam.0 as *mut ChildPidSearch);
+    let mut cpid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, Some(&mut cpid));
+    if cpid != 0 && cpid != st.host_pid {
+        st.found_pid = cpid;
+        return BOOL(0);
+    }
+    BOOL(1)
+}
 
 pub struct ScreenTimeMonitor {
     file_path: PathBuf,
     date_key: String,
     app_seconds: HashMap<String, u64>,
+    hourly_seconds: [u64; 24],
     dirty_ticks: u32,
 }
 
 impl ScreenTimeMonitor {
     pub fn new(data_dir: PathBuf) -> Self {
         let file_path = data_dir.join("screentime.json");
-        let today = today_date_key();
+        let (today, _) = local_date_and_hour();
         let mut app_seconds = HashMap::new();
+        let mut hourly_seconds = [0u64; 24];
         if let Ok(raw) = fs::read_to_string(&file_path) {
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
                 if v.get("date").and_then(|d| d.as_str()) == Some(today.as_str()) {
                     if let Some(obj) = v.get("apps").and_then(|a| a.as_object()) {
                         for (k, val) in obj {
                             if let Some(sec) = val.as_u64() {
-                                app_seconds.insert(k.clone(), sec);
+                                if let Some(clean) = friendly_app_name(k) {
+                                    *app_seconds.entry(clean).or_insert(0) += sec;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(arr) = v.get("hourly").and_then(|h| h.as_array()) {
+                        for (i, val) in arr.iter().enumerate().take(24) {
+                            if let Some(sec) = val.as_u64() {
+                                hourly_seconds[i] = sec;
                             }
                         }
                     }
@@ -580,6 +789,7 @@ impl ScreenTimeMonitor {
             file_path,
             date_key: today,
             app_seconds,
+            hourly_seconds,
             dirty_ticks: 0,
         }
     }
@@ -592,37 +802,57 @@ impl ScreenTimeMonitor {
             }
             let mut pid: u32 = 0;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == 0 {
-                return None;
+            let mut stem = pid_to_stem(pid)?;
+
+            // Unwrap UWP ApplicationFrameHost to find the real underlying app (e.g. WhatsApp, Settings, Photos)
+            if stem.eq_ignore_ascii_case("ApplicationFrameHost") {
+                let mut search = ChildPidSearch {
+                    host_pid: pid,
+                    found_pid: 0,
+                };
+                let _ = EnumChildWindows(
+                    hwnd,
+                    Some(enum_uwp_child_proc),
+                    LPARAM(&mut search as *mut _ as isize),
+                );
+                if search.found_pid != 0 {
+                    if let Some(child_stem) = pid_to_stem(search.found_pid) {
+                        stem = child_stem;
+                    }
+                }
+                if stem.eq_ignore_ascii_case("ApplicationFrameHost") {
+                    let mut wbuf = [0u16; 128];
+                    let wlen = GetWindowTextW(hwnd, &mut wbuf);
+                    if wlen > 0 {
+                        let title = String::from_utf16_lossy(&wbuf[..wlen as usize]).trim().to_string();
+                        if !title.is_empty() {
+                            return Some(title);
+                        }
+                    }
+                    return None;
+                }
             }
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let mut buf = [0u16; 260];
-            let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
-            let _ = CloseHandle(h);
-            if !ok || len == 0 {
-                return None;
-            }
-            let full = String::from_utf16_lossy(&buf[..len as usize]);
-            let stem = Path::new(&full)
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())?;
-            if stem.eq_ignore_ascii_case("DynamicWindows") || stem.eq_ignore_ascii_case("LockApp") {
-                return None;
-            }
-            Some(stem)
+
+            friendly_app_name(&stem)
         }
     }
 
     pub fn tick(&mut self, delta_secs: u64) {
-        let today = today_date_key();
+        let (today, hour) = local_date_and_hour();
         if today != self.date_key {
             self.date_key = today;
             self.app_seconds.clear();
+            self.hourly_seconds = [0u64; 24];
             self.save();
         }
+        // Pause accumulation when user is AFK / idle >= 60s
+        if is_user_idle_60s() {
+            return;
+        }
+        let clamped = delta_secs.min(10);
         if let Some(app) = Self::foreground_app_name() {
-            *self.app_seconds.entry(app).or_insert(0) += delta_secs;
+            *self.app_seconds.entry(app).or_insert(0) += clamped;
+            self.hourly_seconds[hour] = self.hourly_seconds[hour].saturating_add(clamped);
             self.dirty_ticks += 1;
             if self.dirty_ticks >= 15 {
                 self.dirty_ticks = 0;
@@ -633,6 +863,7 @@ impl ScreenTimeMonitor {
 
     pub fn reset(&mut self) {
         self.app_seconds.clear();
+        self.hourly_seconds = [0u64; 24];
         self.save();
     }
 
@@ -641,7 +872,8 @@ impl ScreenTimeMonitor {
             &self.file_path,
             serde_json::to_string_pretty(&json!({
                 "date": self.date_key,
-                "apps": self.app_seconds
+                "apps": self.app_seconds,
+                "hourly": self.hourly_seconds.to_vec()
             }))
             .unwrap_or_default(),
         );
@@ -651,15 +883,57 @@ impl ScreenTimeMonitor {
         let mut list: Vec<(&String, &u64)> = self.app_seconds.iter().collect();
         list.sort_by(|a, b| b.1.cmp(a.1));
         let total: u64 = self.app_seconds.values().sum();
+
+        let mut cat_totals: HashMap<&'static str, u64> = HashMap::new();
+        for (name, sec) in &self.app_seconds {
+            *cat_totals.entry(categorize_app(name)).or_insert(0) += *sec;
+        }
+        let mut cats: Vec<Value> = cat_totals
+            .into_iter()
+            .filter(|(_, s)| *s > 0)
+            .map(|(cat, sec)| json!({ "name": cat, "seconds": sec }))
+            .collect();
+        cats.sort_by(|a, b| {
+            let sb = b.get("seconds").and_then(|v| v.as_u64()).unwrap_or(0);
+            let sa = a.get("seconds").and_then(|v| v.as_u64()).unwrap_or(0);
+            sb.cmp(&sa)
+        });
+
         let top: Vec<Value> = list
             .into_iter()
             .take(5)
-            .map(|(name, sec)| json!({ "name": name, "seconds": *sec }))
+            .map(|(name, sec)| {
+                json!({
+                    "name": name,
+                    "seconds": *sec,
+                    "category": categorize_app(name)
+                })
+            })
             .collect();
+
         json!({
             "date": self.date_key,
             "totalSeconds": total,
+            "hourly": self.hourly_seconds.to_vec(),
+            "categories": cats,
             "apps": top
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_friendly_names_and_categories() {
+        assert_eq!(friendly_app_name("Code"), Some("VS Code".to_string()));
+        assert_eq!(friendly_app_name("msedge"), Some("Edge".to_string()));
+        assert_eq!(friendly_app_name("LockApp"), None);
+        assert_eq!(friendly_app_name("DynamicWindows"), None);
+        assert_eq!(categorize_app("VS Code"), "Productivity");
+        assert_eq!(categorize_app("Chrome"), "Browsers");
+        assert_eq!(categorize_app("Discord"), "Social");
+        assert_eq!(categorize_app("Spotify"), "Entertainment");
     }
 }

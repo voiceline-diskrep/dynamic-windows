@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod antigravity;
@@ -562,7 +563,16 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
             "resources-config-changed",
             json!({
                 "alwaysShowResources": cfg.get_bool("alwaysShowResources", false),
+                "alwaysShowMetrics": cfg.get("alwaysShowMetrics").cloned().unwrap_or_else(|| json!(["cpu"])),
+                "showBatteryInPill": cfg.get_bool("showBatteryInPill", true),
                 "allowSystemCleanup": cfg.get_bool("allowSystemCleanup", false)
+            }),
+        );
+        send(
+            "home-layout-changed",
+            json!({
+                "homeActivePresetId": cfg.get_str("homeActivePresetId", "classic_media"),
+                "homePresets": cfg.get("homePresets").cloned().unwrap_or_else(|| json!([]))
             }),
         );
         send(
@@ -777,13 +787,29 @@ fn handle_ipc_message(
                 if let Some(sp) = patch.get("songAnnouncementPopup").and_then(|v| v.as_bool()) {
                     bcast("song-popup-config-changed", json!({ "enabled": sp }));
                 }
-                if patch.contains_key("alwaysShowResources") || patch.contains_key("allowSystemCleanup") {
+                if patch.contains_key("alwaysShowResources")
+                    || patch.contains_key("alwaysShowMetrics")
+                    || patch.contains_key("showBatteryInPill")
+                    || patch.contains_key("allowSystemCleanup")
+                {
                     let cfg = state.config.lock().unwrap();
                     bcast(
                         "resources-config-changed",
                         json!({
                             "alwaysShowResources": cfg.get_bool("alwaysShowResources", false),
+                            "alwaysShowMetrics": cfg.get("alwaysShowMetrics").cloned().unwrap_or_else(|| json!(["cpu"])),
+                            "showBatteryInPill": cfg.get_bool("showBatteryInPill", true),
                             "allowSystemCleanup": cfg.get_bool("allowSystemCleanup", false)
+                        }),
+                    );
+                }
+                if patch.contains_key("homeActivePresetId") || patch.contains_key("homePresets") {
+                    let cfg = state.config.lock().unwrap();
+                    bcast(
+                        "home-layout-changed",
+                        json!({
+                            "homeActivePresetId": cfg.get_str("homeActivePresetId", "classic_media"),
+                            "homePresets": cfg.get("homePresets").cloned().unwrap_or_else(|| json!([]))
                         }),
                     );
                 }
@@ -1734,6 +1760,8 @@ fn main() {
         has_battery: false,
         percent: 100,
         is_charging: false,
+        low_power_mode: false,
+        charge_watts: None,
     }));
     let resources = Arc::new(Mutex::new(SystemResourceMonitor::new()));
     let screentime = Arc::new(Mutex::new(ScreenTimeMonitor::new(config::data_dir())));
@@ -2164,8 +2192,8 @@ fn main() {
                     }
                 }
 
-                // Battery check (15s on laptops only)
-                if has_batt && now.duration_since(last_batt) >= Duration::from_secs(15) {
+                // Battery check (2s on laptops so plug-in & Low Power Mode trigger promptly)
+                if has_batt && now.duration_since(last_batt) >= Duration::from_secs(2) {
                     last_batt = now;
                     if !(gm.load(Ordering::SeqCst) && full.load(Ordering::SeqCst)) {
                         let next = sys_win::get_battery_status();
@@ -2194,12 +2222,20 @@ fn main() {
                 if now.duration_since(last_res) >= Duration::from_secs(1) {
                     last_res = now;
                     let view_open = res_view_ref.load(Ordering::SeqCst);
-                    let always_show = cfg_ref
+                    let (always_show, want_gpu_metric) = cfg_ref
                         .lock()
-                        .map(|c| c.get_bool("alwaysShowResources", false))
-                        .unwrap_or(false);
+                        .map(|c| {
+                            let as_en = c.get_bool("alwaysShowResources", false);
+                            let has_gpu = c
+                                .get("alwaysShowMetrics")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| arr.iter().any(|x| x.as_str() == Some("gpu")))
+                                .unwrap_or(false);
+                            (as_en, has_gpu)
+                        })
+                        .unwrap_or((false, false));
                     if (view_open || always_show) && !(gm.load(Ordering::SeqCst) && full.load(Ordering::SeqCst)) {
-                        let snap = res_ref.lock().unwrap().poll(view_open).to_json();
+                        let snap = res_ref.lock().unwrap().poll(view_open || want_gpu_metric).to_json();
                         let _ = p.send_event(UserEvent::ResourcesUpdated(snap));
                     }
                 }

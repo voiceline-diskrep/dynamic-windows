@@ -1,6 +1,6 @@
 [package]
 name = "dynamic-windows"
-version = "2.4.7"
+version = "2.5.0"
 edition = "2021"
 description = "Dynamic Windows - Native Rust Apple Dynamic Island & Notch overlay"
 
@@ -53,6 +53,7 @@ windows = { version = "0.58", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
+    "Win32_System_IO",
 ] }
 
 [profile.release]

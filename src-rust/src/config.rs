@@ -32,7 +32,33 @@ pub fn append_log(file_name: &str, msg: &str) {
     }
 }
 
+pub fn default_home_presets() -> Value {
+    json!([
+        {
+            "id": "classic_media",
+            "name": "Classic + Music",
+            "builtin": true,
+            "slots": {
+                "left": ["clock", "notification"],
+                "center": ["music"],
+                "right": ["calendar"]
+            }
+        },
+        {
+            "id": "minimal_center",
+            "name": "Minimal Center",
+            "builtin": true,
+            "slots": {
+                "left": [],
+                "center": ["clock", "notification"],
+                "right": []
+            }
+        }
+    ])
+}
+
 pub fn default_config_map() -> Map<String, Value> {
+    let presets = default_home_presets();
     match json!({
         "version": APP_VERSION,
         "animationSpeed": 0.6,
@@ -64,7 +90,11 @@ pub fn default_config_map() -> Map<String, Value> {
         "liveLyrics": true,
         "songAnnouncementPopup": true,
         "alwaysShowResources": false,
+        "alwaysShowMetrics": ["cpu"],
+        "showBatteryInPill": true,
         "allowSystemCleanup": false,
+        "homeActivePresetId": "classic_media",
+        "homePresets": presets,
         "albumColorGradient": true,
         "gameMode": true,
         "soundEffects": true,

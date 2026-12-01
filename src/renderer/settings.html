@@ -705,6 +705,47 @@
       </div>
 
       <div class="card">
+        <div class="card-header">Home Layout &amp; Presets</div>
+        <div class="setting-row" style="flex-wrap: wrap; gap: 10px;">
+          <div class="setting-info">
+            <span class="setting-label">Active Home Preset</span>
+            <span class="setting-desc">Switch between built-in or custom Home widget layouts</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <select id="home-preset-select" style="background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; padding: 6px 10px; color: #ffffff; font-size: 12px; outline: none;"></select>
+            <button class="btn" id="btn-delete-home-preset" type="button" style="padding: 6px 10px; font-size: 12px;">Delete</button>
+          </div>
+        </div>
+        <div class="setting-row" style="flex-direction: column; align-items: stretch; gap: 10px; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 12px;">
+          <div class="setting-info" style="max-width: 100%;">
+            <span class="setting-label">3-Slot Widget Placement (Left / Center / Right)</span>
+            <span class="setting-desc">Place 1 tall widget or 2 stacked widgets per column. Empty side columns automatically center the middle column.</span>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 11px; font-weight: 600; color: #94a3b8;">LEFT SLOT</span>
+              <select class="home-slot-select" data-slot="left" data-idx="0" style="background: #18181b; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 5px 8px; color: #fff; font-size: 12px;"></select>
+              <select class="home-slot-select" data-slot="left" data-idx="1" style="background: #18181b; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 5px 8px; color: #cbd5e1; font-size: 11.5px;"></select>
+            </div>
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 11px; font-weight: 600; color: #38bdf8;">CENTER SLOT</span>
+              <select class="home-slot-select" data-slot="center" data-idx="0" style="background: #18181b; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 5px 8px; color: #fff; font-size: 12px;"></select>
+              <select class="home-slot-select" data-slot="center" data-idx="1" style="background: #18181b; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 5px 8px; color: #cbd5e1; font-size: 11.5px;"></select>
+            </div>
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 11px; font-weight: 600; color: #94a3b8;">RIGHT SLOT</span>
+              <select class="home-slot-select" data-slot="right" data-idx="0" style="background: #18181b; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 5px 8px; color: #fff; font-size: 12px;"></select>
+              <select class="home-slot-select" data-slot="right" data-idx="1" style="background: #18181b; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 5px 8px; color: #cbd5e1; font-size: 11.5px;"></select>
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
+            <input type="text" id="home-new-preset-name" placeholder="Save current layout as preset..." style="flex: 1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 6px 10px; color: #ffffff; font-size: 12px; outline: none;">
+            <button class="btn btn-primary" id="btn-save-home-preset" type="button" style="padding: 6px 12px; font-size: 12px; font-weight: 600;">Save Preset</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="card-header">Typography</div>
         <div class="setting-row">
           <div class="setting-info">
@@ -839,15 +880,38 @@
             <span class="slider"></span>
           </label>
         </div>
+        <div class="setting-row" id="row-laptop-battery" style="display: none;">
+          <div class="setting-info">
+            <span class="setting-label">Show Battery in Resting Bar</span>
+            <span class="setting-desc">Display laptop battery indicator and charging / Low Power Mode status</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setting-showBatteryInPill">
+            <span class="slider"></span>
+          </label>
+        </div>
         <div class="setting-row">
           <div class="setting-info">
-            <span class="setting-label">Always Show CPU % Beside Clock</span>
-            <span class="setting-desc">Display a compact CPU chip icon and live percentage in the resting bar</span>
+            <span class="setting-label">Always Show Stats in Resting Bar</span>
+            <span class="setting-desc">Display up to 3 live system metrics beside the clock when idle</span>
           </div>
           <label class="switch">
             <input type="checkbox" id="setting-alwaysShowResources">
             <span class="slider"></span>
           </label>
+        </div>
+        <div class="setting-row" id="row-always-show-metrics" style="flex-direction: column; align-items: stretch; gap: 8px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span class="setting-label" style="font-size: 12px; color: #cbd5e1;">Resting Bar Metrics (Max 3)</span>
+            <span id="always-show-count-badge" style="font-size: 11px; font-weight: 600; color: #38bdf8;">1 / 3 selected</span>
+          </div>
+          <div id="always-show-chips" style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-metric-chip" data-metric="cpu" style="padding: 5px 11px; font-size: 12px;">CPU %</button>
+            <button type="button" class="btn btn-metric-chip" data-metric="ram" style="padding: 5px 11px; font-size: 12px;">RAM %</button>
+            <button type="button" class="btn btn-metric-chip" data-metric="gpu" style="padding: 5px 11px; font-size: 12px;">GPU %</button>
+            <button type="button" class="btn btn-metric-chip" data-metric="net" style="padding: 5px 11px; font-size: 12px;">Internet</button>
+            <button type="button" class="btn btn-metric-chip" data-metric="battery" id="chip-metric-battery" style="display: none; padding: 5px 11px; font-size: 12px;">Battery %</button>
+          </div>
         </div>
         <div class="setting-row">
           <div class="setting-info">
@@ -1151,6 +1215,7 @@
 
         // Tab Bar Customization
         renderTabBarConfigUI(cfg);
+        initAlwaysShowAndHomeLayoutUI(cfg);
 
         // Antigravity
         const elAntigravity = document.getElementById('setting-antigravityMonitor');
@@ -1234,7 +1299,192 @@
     bindSettingChange('setting-liveLyrics', 'liveLyrics');
     bindSettingChange('setting-songAnnouncementPopup', 'songAnnouncementPopup');
     bindSettingChange('setting-alwaysShowResources', 'alwaysShowResources');
+    bindSettingChange('setting-showBatteryInPill', 'showBatteryInPill');
     bindSettingChange('setting-allowSystemCleanup', 'allowSystemCleanup');
+
+    const HOME_WIDGET_OPTIONS = [
+      { id: '', label: '— Empty —' },
+      { id: 'clock', label: 'Clock + Date' },
+      { id: 'notification', label: 'Latest Notification' },
+      { id: 'music', label: 'Mini Music Player' },
+      { id: 'calendar', label: 'Month Calendar' },
+      { id: 'stats', label: 'Quick System Stats' },
+      { id: 'todo', label: 'Quick To-Do Tasks' },
+      { id: 'timer', label: 'Quick Timer' },
+      { id: 'shelf', label: 'Quick Drop Shelf' },
+      { id: 'ai', label: 'AI Monitor Mini' },
+      { id: 'screentime', label: 'Screen Time Today' }
+    ];
+
+    const FALLBACK_HOME_PRESETS = [
+      { id: 'classic_media', name: 'Classic + Music', builtin: true, slots: { left: ['clock', 'notification'], center: ['music'], right: ['calendar'] } },
+      { id: 'minimal_center', name: 'Minimal Center', builtin: true, slots: { left: [], center: ['clock', 'notification'], right: [] } }
+    ];
+
+    let curAlwaysMetrics = ['cpu'];
+    let curHomePresets = FALLBACK_HOME_PRESETS.slice();
+    let curHomePresetId = 'classic_media';
+    let homeUiBound = false;
+
+    function syncMetricChipsUI() {
+      const badge = document.getElementById('always-show-count-badge');
+      if (badge) badge.textContent = `${curAlwaysMetrics.length} / 3 selected`;
+      document.querySelectorAll('.btn-metric-chip').forEach(btn => {
+        const m = btn.dataset.metric;
+        if (curAlwaysMetrics.includes(m)) btn.classList.add('btn-primary');
+        else btn.classList.remove('btn-primary');
+      });
+    }
+
+    function syncHomeLayoutSelectorsUI() {
+      const presetSel = document.getElementById('home-preset-select');
+      const delBtn = document.getElementById('btn-delete-home-preset');
+      if (!presetSel) return;
+      presetSel.innerHTML = '';
+      curHomePresets.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.builtin ? `${p.name} (Default)` : p.name;
+        if (p.id === curHomePresetId) opt.selected = true;
+        presetSel.appendChild(opt);
+      });
+      const active = curHomePresets.find(p => p.id === curHomePresetId) || curHomePresets[0];
+      if (delBtn) {
+        delBtn.disabled = !active || Boolean(active.builtin);
+        delBtn.style.opacity = (!active || active.builtin) ? '0.4' : '1';
+      }
+      const slots = (active && active.slots) || { left: [], center: [], right: [] };
+      document.querySelectorAll('.home-slot-select').forEach(sel => {
+        if (sel.options.length === 0) {
+          HOME_WIDGET_OPTIONS.forEach(w => {
+            const o = document.createElement('option');
+            o.value = w.id;
+            o.textContent = w.label;
+            sel.appendChild(o);
+          });
+        }
+        const slotKey = sel.dataset.slot;
+        const idx = parseInt(sel.dataset.idx, 10) || 0;
+        const arr = Array.isArray(slots[slotKey]) ? slots[slotKey] : [];
+        sel.value = arr[idx] || '';
+      });
+    }
+
+    function readSlotsFromSelectors() {
+      const out = { left: [], center: [], right: [] };
+      ['left', 'center', 'right'].forEach(slotKey => {
+        const vals = [];
+        document.querySelectorAll(`.home-slot-select[data-slot="${slotKey}"]`).forEach(sel => {
+          if (sel.value) vals.push(sel.value);
+        });
+        out[slotKey] = vals.slice(0, 2);
+      });
+      return out;
+    }
+
+    async function initAlwaysShowAndHomeLayoutUI(cfg) {
+      const elShowBatt = document.getElementById('setting-showBatteryInPill');
+      if (elShowBatt) elShowBatt.checked = cfg.showBatteryInPill !== false;
+
+      curAlwaysMetrics = Array.isArray(cfg.alwaysShowMetrics) && cfg.alwaysShowMetrics.length > 0
+        ? cfg.alwaysShowMetrics.slice(0, 3)
+        : ['cpu'];
+      syncMetricChipsUI();
+
+      curHomePresets = Array.isArray(cfg.homePresets) && cfg.homePresets.length > 0
+        ? JSON.parse(JSON.stringify(cfg.homePresets))
+        : JSON.parse(JSON.stringify(FALLBACK_HOME_PRESETS));
+      curHomePresetId = cfg.homeActivePresetId || 'classic_media';
+      if (!curHomePresets.some(p => p.id === curHomePresetId)) {
+        curHomePresetId = curHomePresets[0].id;
+      }
+      syncHomeLayoutSelectorsUI();
+
+      try {
+        const batt = await ipcRenderer.invoke('get-battery-status');
+        const hasBatt = Boolean(batt && batt.hasBattery);
+        const rowBatt = document.getElementById('row-laptop-battery');
+        const chipBatt = document.getElementById('chip-metric-battery');
+        if (rowBatt) rowBatt.style.display = hasBatt ? '' : 'none';
+        if (chipBatt) chipBatt.style.display = hasBatt ? '' : 'none';
+      } catch (_) {}
+
+      if (homeUiBound) return;
+      homeUiBound = true;
+
+      document.querySelectorAll('.btn-metric-chip').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const m = btn.dataset.metric;
+          if (!m) return;
+          if (curAlwaysMetrics.includes(m)) {
+            if (curAlwaysMetrics.length > 1) {
+              curAlwaysMetrics = curAlwaysMetrics.filter(x => x !== m);
+            }
+          } else if (curAlwaysMetrics.length < 3) {
+            curAlwaysMetrics.push(m);
+          }
+          syncMetricChipsUI();
+          await ipcRenderer.invoke('save-app-settings', { alwaysShowMetrics: curAlwaysMetrics });
+        });
+      });
+
+      document.getElementById('home-preset-select')?.addEventListener('change', async (e) => {
+        curHomePresetId = e.target.value;
+        syncHomeLayoutSelectorsUI();
+        await ipcRenderer.invoke('save-app-settings', { homeActivePresetId: curHomePresetId });
+      });
+
+      document.querySelectorAll('.home-slot-select').forEach(sel => {
+        sel.addEventListener('change', async () => {
+          const nextSlots = readSlotsFromSelectors();
+          let active = curHomePresets.find(p => p.id === curHomePresetId);
+          if (!active || active.builtin) {
+            let custom = curHomePresets.find(p => p.id === 'custom_live');
+            if (!custom) {
+              custom = { id: 'custom_live', name: 'Custom Layout', builtin: false, slots: nextSlots };
+              curHomePresets.push(custom);
+            } else {
+              custom.slots = nextSlots;
+            }
+            curHomePresetId = 'custom_live';
+          } else {
+            active.slots = nextSlots;
+          }
+          syncHomeLayoutSelectorsUI();
+          await ipcRenderer.invoke('save-app-settings', {
+            homePresets: curHomePresets,
+            homeActivePresetId: curHomePresetId
+          });
+        });
+      });
+
+      document.getElementById('btn-save-home-preset')?.addEventListener('click', async () => {
+        const nameEl = document.getElementById('home-new-preset-name');
+        const name = (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : `Preset ${curHomePresets.length + 1}`;
+        const id = 'preset_' + Date.now();
+        const slots = readSlotsFromSelectors();
+        curHomePresets.push({ id, name, builtin: false, slots });
+        curHomePresetId = id;
+        if (nameEl) nameEl.value = '';
+        syncHomeLayoutSelectorsUI();
+        await ipcRenderer.invoke('save-app-settings', {
+          homePresets: curHomePresets,
+          homeActivePresetId: curHomePresetId
+        });
+      });
+
+      document.getElementById('btn-delete-home-preset')?.addEventListener('click', async () => {
+        const active = curHomePresets.find(p => p.id === curHomePresetId);
+        if (!active || active.builtin) return;
+        curHomePresets = curHomePresets.filter(p => p.id !== curHomePresetId);
+        curHomePresetId = curHomePresets[0] ? curHomePresets[0].id : 'classic_media';
+        syncHomeLayoutSelectorsUI();
+        await ipcRenderer.invoke('save-app-settings', {
+          homePresets: curHomePresets,
+          homeActivePresetId: curHomePresetId
+        });
+      });
+    }
     bindSettingChange('setting-userName', 'userName');
     const btnSaveUser = document.getElementById('btn-save-userName');
     const inputUser = document.getElementById('setting-userName');

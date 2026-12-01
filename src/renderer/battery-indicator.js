@@ -22,7 +22,8 @@ function getBatteryDisplay(batteryState) {
   }
   const percent = Math.max(0, Math.min(100, Math.round(Number(batteryState.percent) || 0)));
   const isCharging = Boolean(batteryState.isCharging);
-  const color = getBatteryColor(percent);
+  const lowPowerMode = Boolean(batteryState.lowPowerMode);
+  const color = lowPowerMode ? '#f59e0b' : getBatteryColor(percent);
   const text = `${percent}%`;
   const label = isCharging ? `${percent}% ⚡` : text;
 
@@ -30,17 +31,18 @@ function getBatteryDisplay(batteryState) {
     hasBattery: true,
     percent,
     isCharging,
+    lowPowerMode,
     color,
     text,
     label
   };
 }
 
-function drawBatteryIcon(ctx, x, cy, bodyW, bodyH, percent, isCharging, alpha = 1.0) {
+function drawBatteryIcon(ctx, x, cy, bodyW, bodyH, percent, isCharging, alpha = 1.0, lowPowerMode = false) {
   ctx.save();
   ctx.globalAlpha = alpha;
 
-  const color = getBatteryColor(percent);
+  const color = lowPowerMode ? '#f59e0b' : getBatteryColor(percent);
   const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
   const bx = x;
   const by = cy - bodyH / 2;
@@ -191,7 +193,7 @@ function drawBatteryIndicator(ctx, startX, cy, batteryState, options = {}) {
   const bodyH = Math.max(9.5, Math.round(radius * 2.3));
   const iconTotalW = bodyW + 2.8;
 
-  drawBatteryIcon(ctx, startX, cy, bodyW, bodyH, display.percent, display.isCharging, alpha);
+  drawBatteryIcon(ctx, startX, cy, bodyW, bodyH, display.percent, display.isCharging, alpha, display.lowPowerMode);
 
   let totalW = iconTotalW;
 

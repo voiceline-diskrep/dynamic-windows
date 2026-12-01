@@ -88,3 +88,10 @@ test('BatteryIndicator: drawBatteryIndicator safely renders in headless mock can
   assert.ok(mockCalls.some(c => c.call === 'roundRect'));
   assert.ok(mockCalls.some(c => c.call === 'fillText'));
 });
+
+test('BatteryIndicator: lowPowerMode tints battery amber (#f59e0b)', () => {
+  const disp = getBatteryDisplay({ hasBattery: true, percent: 75, isCharging: false, lowPowerMode: true });
+  assert.ok(disp);
+  assert.strictEqual(disp.lowPowerMode, true);
+  assert.strictEqual(disp.color, '#f59e0b');
+});
