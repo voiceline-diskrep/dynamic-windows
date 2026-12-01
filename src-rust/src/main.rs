@@ -837,7 +837,7 @@ fn handle_ipc_message(
                 });
             }
             "get-system-resources" => {
-                let snap = state.resources.lock().unwrap().latest.to_json();
+                let snap = state.resources.lock().unwrap().poll(true).to_json();
                 reply(snap);
             }
             "get-screentime" => {
@@ -2023,7 +2023,6 @@ fn main() {
         let hwnd_ref = overlay_hwnd.clone();
         let ag = antigravity.clone();
         let c = calls.clone();
-        let n = notifications.clone();
         let batt_ref = battery.clone();
         let res_ref = resources.clone();
         let st_ref = screentime.clone();
@@ -2053,7 +2052,6 @@ fn main() {
             let mut last_call = Instant::now() - Duration::from_secs(10);
             let mut in_call = false;
             let mut last_clip = Instant::now();
-            let mut last_notif = Instant::now() - Duration::from_secs(10);
             let mut last_batt = Instant::now();
             let mut last_res = Instant::now() - Duration::from_secs(5);
             let mut last_bt = Instant::now() - Duration::from_secs(10);
@@ -2166,23 +2164,6 @@ fn main() {
                     }
                 }
 
-                // Native WinRT Toast Notifications check (1.5s when suppressing toasts, 3s normal)
-                let notif_iv = {
-                    let g = n.lock().unwrap();
-                    if g.suppress_windows_toasts {
-                        Duration::from_millis(1500)
-                    } else {
-                        Duration::from_secs(3)
-                    }
-                };
-                if now.duration_since(last_notif) >= notif_iv {
-                    last_notif = now;
-                    let (alerts, updated) = NotificationMonitor::poll_concurrent(&n);
-                    if updated || !alerts.is_empty() {
-                        let _ = p.send_event(UserEvent::NotificationsPollResult(alerts, updated));
-                    }
-                }
-
                 // Battery check (15s on laptops only)
                 if has_batt && now.duration_since(last_batt) >= Duration::from_secs(15) {
                     last_batt = now;
@@ -2250,6 +2231,27 @@ fn main() {
                 }
 
                 thread::sleep(Duration::from_millis(500));
+            }
+        });
+    }
+
+    // 3b. Dedicated WinRT Notification Listener thread (isolated so slow WinRT async ops never stall Resources/Clipboard/Calls)
+    {
+        let stop = stop_all.clone();
+        let n = notifications.clone();
+        let p = proxy.clone();
+        spawn_lean("dw-notifs", 256, move || {
+            thread::sleep(Duration::from_millis(900));
+            while !stop.load(Ordering::SeqCst) {
+                let (alerts, updated) = NotificationMonitor::poll_concurrent(&n);
+                if updated || !alerts.is_empty() {
+                    let _ = p.send_event(UserEvent::NotificationsPollResult(alerts, updated));
+                }
+                let wait_ms = {
+                    let g = n.lock().unwrap();
+                    if g.suppress_windows_toasts { 1500 } else { 3000 }
+                };
+                thread::sleep(Duration::from_millis(wait_ms));
             }
         });
     }

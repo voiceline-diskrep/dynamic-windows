@@ -7,10 +7,31 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
-use windows::Foundation::Size;
+use windows::core::Interface;
+use windows::Foundation::{AsyncStatus, IAsyncOperation, Size};
 use windows::Storage::Streams::DataReader;
 use windows::UI::Notifications::Management::UserNotificationListener;
 use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds};
+
+fn await_winrt_timeout<T: windows::core::RuntimeType>(
+    op: &IAsyncOperation<T>,
+    timeout_ms: u64,
+) -> Option<T> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    loop {
+        match op.Status().ok()? {
+            AsyncStatus::Completed => return op.GetResults().ok(),
+            AsyncStatus::Error | AsyncStatus::Canceled => return None,
+            _ => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = op.Cancel();
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(12));
+            }
+        }
+    }
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -246,7 +267,7 @@ fn extract_app_logo_data_url(display_info: &windows::ApplicationModel::AppDispla
     let Ok(op) = stream_ref.OpenReadAsync() else {
         return String::new();
     };
-    let Ok(ras) = op.get() else {
+    let Some(ras) = await_winrt_timeout(&op, 350) else {
         return String::new();
     };
     let size = ras.Size().unwrap_or(0);
@@ -259,7 +280,10 @@ fn extract_app_logo_data_url(display_info: &windows::ApplicationModel::AppDispla
     let Ok(load_op) = reader.LoadAsync(size as u32) else {
         return String::new();
     };
-    let Ok(loaded) = load_op.get() else {
+    let Ok(load_iface) = load_op.cast::<IAsyncOperation<u32>>() else {
+        return String::new();
+    };
+    let Some(loaded) = await_winrt_timeout(&load_iface, 350) else {
         return String::new();
     };
     let mut buf = vec![0u8; loaded as usize];
@@ -286,7 +310,7 @@ fn fetch_winrt_notifications(
     let Ok(op) = listener.GetNotificationsAsync(NotificationKinds::Toast) else {
         return out;
     };
-    let Ok(list) = op.get() else {
+    let Some(list) = await_winrt_timeout(&op, 1000) else {
         return out;
     };
     let Ok(binding_key) = KnownNotificationBindings::ToastGeneric() else {
