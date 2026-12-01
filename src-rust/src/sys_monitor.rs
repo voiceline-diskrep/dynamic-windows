@@ -1,21 +1,27 @@
 //! Native Windows System Resources, Cleanup, Bluetooth Connection, and Screen Time Monitor.
 
+use base64::Engine as _;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use windows::core::{GUID, PWSTR};
+use windows::core::{GUID, PCWSTR, PWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
     SetupDiGetDevicePropertyW, DIGCF_PRESENT, SP_DEVINFO_DATA,
 };
 use windows::Win32::Devices::Properties::{DEVPROPTYPE, DEVPROPKEY};
 use windows::Win32::Foundation::{CloseHandle, BOOL, FILETIME, HWND, LPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+};
 use windows::Win32::NetworkManagement::IpHelper::{GetIfTable, MIB_IFTABLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -30,10 +36,12 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::{
-    SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
+    SHEmptyRecycleBinW, SHGetFileInfoW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
+    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    DestroyIcon, DrawIconEx, EnumChildWindows, GetForegroundWindow, GetWindowTextW,
+    GetWindowThreadProcessId, DI_NORMAL,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -711,7 +719,7 @@ pub fn categorize_app(app_name: &str) -> &'static str {
     }
 }
 
-fn pid_to_stem(pid: u32) -> Option<String> {
+fn pid_to_exe_and_stem(pid: u32) -> Option<(String, String)> {
     if pid == 0 {
         return None;
     }
@@ -727,9 +735,121 @@ fn pid_to_stem(pid: u32) -> Option<String> {
             return None;
         }
         let full = String::from_utf16_lossy(&buf[..len as usize]);
-        Path::new(&full)
+        let stem = Path::new(&full)
             .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
+            .map(|s| s.to_string_lossy().to_string())?;
+        Some((full, stem))
+    }
+}
+
+fn extract_exe_icon_data_url(exe_path: &str) -> Option<String> {
+    if exe_path.is_empty() || !Path::new(exe_path).exists() {
+        return None;
+    }
+    let wide: Vec<u16> = std::ffi::OsStr::new(exe_path)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut sfi = SHFILEINFOW::default();
+        let res = SHGetFileInfoW(
+            PCWSTR(wide.as_ptr()),
+            windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&mut sfi),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        if res == 0 || sfi.hIcon.is_invalid() {
+            return None;
+        }
+        let hicon = sfi.hIcon;
+
+        let size: i32 = 32;
+        let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            let _ = DestroyIcon(hicon);
+            return None;
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size,
+                biHeight: -size, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(hbmp) = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) else {
+            let _ = DeleteDC(hdc);
+            let _ = DestroyIcon(hicon);
+            return None;
+        };
+        if hbmp.is_invalid() || bits_ptr.is_null() {
+            let _ = DeleteDC(hdc);
+            let _ = DestroyIcon(hicon);
+            return None;
+        }
+
+        let old = SelectObject(hdc, hbmp);
+        let byte_len = (size * size * 4) as usize;
+        std::ptr::write_bytes(bits_ptr as *mut u8, 0, byte_len);
+
+        let drawn = DrawIconEx(hdc, 0, 0, hicon, size, size, 0, None, DI_NORMAL).is_ok();
+        let mut rgba = vec![0u8; byte_len];
+        if drawn {
+            let src = std::slice::from_raw_parts(bits_ptr as *const u8, byte_len);
+            let mut has_alpha = false;
+            let mut has_rgb = false;
+            for i in (0..byte_len).step_by(4) {
+                let b = src[i];
+                let g = src[i + 1];
+                let r = src[i + 2];
+                let a = src[i + 3];
+                if a > 0 {
+                    has_alpha = true;
+                }
+                if r > 0 || g > 0 || b > 0 {
+                    has_rgb = true;
+                }
+                rgba[i] = r;
+                rgba[i + 1] = g;
+                rgba[i + 2] = b;
+                rgba[i + 3] = a;
+            }
+            if !has_alpha && has_rgb {
+                for i in (0..byte_len).step_by(4) {
+                    if rgba[i] > 0 || rgba[i + 1] > 0 || rgba[i + 2] > 0 {
+                        rgba[i + 3] = 255;
+                    }
+                }
+            }
+        }
+
+        SelectObject(hdc, old);
+        let _ = DeleteObject(hbmp);
+        let _ = DeleteDC(hdc);
+        let _ = DestroyIcon(hicon);
+
+        if !drawn {
+            return None;
+        }
+
+        let mut png_bytes = Vec::with_capacity(2048);
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, size as u32, size as u32);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().ok()?;
+            writer.write_image_data(&rgba).ok()?;
+        }
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+        Some(format!("data:image/png;base64,{}", b64))
     }
 }
 
@@ -753,6 +873,9 @@ pub struct ScreenTimeMonitor {
     file_path: PathBuf,
     date_key: String,
     app_seconds: HashMap<String, u64>,
+    app_exe_paths: HashMap<String, String>,
+    app_icons: HashMap<String, String>,
+    app_icon_tried: HashSet<String>,
     hourly_seconds: [u64; 24],
     dirty_ticks: u32,
 }
@@ -762,6 +885,9 @@ impl ScreenTimeMonitor {
         let file_path = data_dir.join("screentime.json");
         let (today, _) = local_date_and_hour();
         let mut app_seconds = HashMap::new();
+        let mut app_exe_paths = HashMap::new();
+        let mut app_icons = HashMap::new();
+        let mut app_icon_tried = HashSet::new();
         let mut hourly_seconds = [0u64; 24];
         if let Ok(raw) = fs::read_to_string(&file_path) {
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
@@ -771,6 +897,21 @@ impl ScreenTimeMonitor {
                             if let Some(sec) = val.as_u64() {
                                 if let Some(clean) = friendly_app_name(k) {
                                     *app_seconds.entry(clean).or_insert(0) += sec;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(paths) = v.get("exePaths").and_then(|p| p.as_object()) {
+                        for (k, val) in paths {
+                            if let Some(p) = val.as_str() {
+                                if let Some(clean) = friendly_app_name(k) {
+                                    app_exe_paths.insert(clean.clone(), p.to_string());
+                                    if app_icons.len() < 24 && !app_icon_tried.contains(&clean) {
+                                        app_icon_tried.insert(clean.clone());
+                                        if let Some(icon) = extract_exe_icon_data_url(p) {
+                                            app_icons.insert(clean, icon);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -789,12 +930,15 @@ impl ScreenTimeMonitor {
             file_path,
             date_key: today,
             app_seconds,
+            app_exe_paths,
+            app_icons,
+            app_icon_tried,
             hourly_seconds,
             dirty_ticks: 0,
         }
     }
 
-    fn foreground_app_name() -> Option<String> {
+    fn foreground_app_info() -> Option<(String, String)> {
         unsafe {
             let hwnd = GetForegroundWindow();
             if hwnd.0.is_null() {
@@ -802,7 +946,7 @@ impl ScreenTimeMonitor {
             }
             let mut pid: u32 = 0;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            let mut stem = pid_to_stem(pid)?;
+            let (mut exe_path, mut stem) = pid_to_exe_and_stem(pid)?;
 
             // Unwrap UWP ApplicationFrameHost to find the real underlying app (e.g. WhatsApp, Settings, Photos)
             if stem.eq_ignore_ascii_case("ApplicationFrameHost") {
@@ -816,7 +960,8 @@ impl ScreenTimeMonitor {
                     LPARAM(&mut search as *mut _ as isize),
                 );
                 if search.found_pid != 0 {
-                    if let Some(child_stem) = pid_to_stem(search.found_pid) {
+                    if let Some((child_exe, child_stem)) = pid_to_exe_and_stem(search.found_pid) {
+                        exe_path = child_exe;
                         stem = child_stem;
                     }
                 }
@@ -826,14 +971,15 @@ impl ScreenTimeMonitor {
                     if wlen > 0 {
                         let title = String::from_utf16_lossy(&wbuf[..wlen as usize]).trim().to_string();
                         if !title.is_empty() {
-                            return Some(title);
+                            return Some((title, exe_path));
                         }
                     }
                     return None;
                 }
             }
 
-            friendly_app_name(&stem)
+            let name = friendly_app_name(&stem)?;
+            Some((name, exe_path))
         }
     }
 
@@ -842,6 +988,9 @@ impl ScreenTimeMonitor {
         if today != self.date_key {
             self.date_key = today;
             self.app_seconds.clear();
+            self.app_exe_paths.clear();
+            self.app_icons.clear();
+            self.app_icon_tried.clear();
             self.hourly_seconds = [0u64; 24];
             self.save();
         }
@@ -850,8 +999,17 @@ impl ScreenTimeMonitor {
             return;
         }
         let clamped = delta_secs.min(10);
-        if let Some(app) = Self::foreground_app_name() {
-            *self.app_seconds.entry(app).or_insert(0) += clamped;
+        if let Some((app, exe_path)) = Self::foreground_app_info() {
+            *self.app_seconds.entry(app.clone()).or_insert(0) += clamped;
+            if !exe_path.is_empty() {
+                self.app_exe_paths.entry(app.clone()).or_insert_with(|| exe_path.clone());
+                if !self.app_icon_tried.contains(&app) && self.app_icons.len() < 32 {
+                    self.app_icon_tried.insert(app.clone());
+                    if let Some(icon) = extract_exe_icon_data_url(&exe_path) {
+                        self.app_icons.insert(app, icon);
+                    }
+                }
+            }
             self.hourly_seconds[hour] = self.hourly_seconds[hour].saturating_add(clamped);
             self.dirty_ticks += 1;
             if self.dirty_ticks >= 15 {
@@ -863,6 +1021,9 @@ impl ScreenTimeMonitor {
 
     pub fn reset(&mut self) {
         self.app_seconds.clear();
+        self.app_exe_paths.clear();
+        self.app_icons.clear();
+        self.app_icon_tried.clear();
         self.hourly_seconds = [0u64; 24];
         self.save();
     }
@@ -873,6 +1034,7 @@ impl ScreenTimeMonitor {
             serde_json::to_string_pretty(&json!({
                 "date": self.date_key,
                 "apps": self.app_seconds,
+                "exePaths": self.app_exe_paths,
                 "hourly": self.hourly_seconds.to_vec()
             }))
             .unwrap_or_default(),
@@ -906,7 +1068,8 @@ impl ScreenTimeMonitor {
                 json!({
                     "name": name,
                     "seconds": *sec,
-                    "category": categorize_app(name)
+                    "category": categorize_app(name),
+                    "icon": self.app_icons.get(name).cloned()
                 })
             })
             .collect();

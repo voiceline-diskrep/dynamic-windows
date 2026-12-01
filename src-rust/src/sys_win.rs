@@ -202,7 +202,7 @@ fn query_battery_charge_watts() -> Option<u32> {
                 continue;
             }
 
-            let mut wait_zero: u32 = 0;
+            let wait_zero: u32 = 0;
             let mut tag: u32 = 0;
             let mut out_bytes: u32 = 0;
             let ok_tag = DeviceIoControl(

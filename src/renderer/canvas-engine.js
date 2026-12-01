@@ -3971,17 +3971,6 @@ function handleButtonClick(id, data) {
       mediaSyncAt = performance.now();
       ipcRenderer.send('media-seek', targetMs);
     }
-  } else if (id === 'home_cycle_preset') {
-    if (homePresets && homePresets.length > 1) {
-      const curIdx = homePresets.findIndex(p => p.id === homeActivePresetId);
-      const nextPreset = homePresets[(curIdx + 1) % homePresets.length];
-      if (nextPreset && nextPreset.id) {
-        homeActivePresetId = nextPreset.id;
-        soundFX.play('switch');
-        ipcRenderer.invoke('save-app-settings', { homeActivePresetId });
-        requestFrame();
-      }
-    }
   } else if (id && id.startsWith('home_quick_timer_')) {
     const mins = parseInt(id.replace('home_quick_timer_', ''), 10) || 5;
     if (timerRunning && mins === -1) {
@@ -10929,28 +10918,6 @@ function renderHomeView(x, y, w, h) {
       curX += cw + colGap;
     });
   }
-
-  // Subtle Preset Switcher micro-pill at bottom-right corner when multiple presets exist
-  if (homePresets && homePresets.length > 1) {
-    const pName = (preset && preset.name) ? preset.name : 'Preset';
-    ctx.save();
-    ctx.font = '600 8.5px "Segoe UI Variable Text", Inter, sans-serif';
-    const pw = Math.min(120, Math.ceil(ctx.measureText(pName).width) + 16);
-    const ph = 15;
-    const px = x + w - pw - 14;
-    const py = baseY + slotH + 3;
-    const isPHov = hoveredButtonId === 'home_cycle_preset';
-    ctx.beginPath();
-    ctx.roundRect(px, py, pw, ph, 7.5);
-    ctx.fillStyle = isPHov ? 'rgba(56, 189, 248, 0.22)' : 'rgba(255, 255, 255, 0.05)';
-    ctx.fill();
-    ctx.fillStyle = isPHov ? '#e0f2fe' : '#71717a';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(truncateToWidth(pName, pw - 10, ctx.font), px + pw / 2, py + ph / 2 + 0.3);
-    ctx.restore();
-    interactiveButtons.push({ id: 'home_cycle_preset', x: px, y: py - 2, w: pw, h: ph + 4 });
-  }
 }
 
 // -------------------------------------------------------------
@@ -12657,6 +12624,23 @@ const ST_CAT_COLORS = {
   Other: '#bf5af2'
 };
 
+const stAppIconCache = new Map();
+function getScreenTimeAppIcon(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  let img = stAppIconCache.get(dataUrl);
+  if (!img) {
+    if (stAppIconCache.size >= 32) {
+      const oldest = stAppIconCache.keys().next().value;
+      if (oldest) stAppIconCache.delete(oldest);
+    }
+    img = new Image();
+    img.onload = () => requestFrame();
+    img.src = dataUrl;
+    stAppIconCache.set(dataUrl, img);
+  }
+  return (img.complete && img.naturalWidth > 0) ? img : null;
+}
+
 function renderScreenTimeView(x, y, w, h) {
   const topY = y + 34;
   const contentX = x + 18;
@@ -12837,15 +12821,27 @@ function renderScreenTimeView(x, y, w, h) {
       ctx.stroke();
     }
 
-    ctx.beginPath();
-    ctx.roundRect(rightX + 12, ry + 9, 22, 22, 6);
-    ctx.fillStyle = colorWithAlpha(col, 0.20);
-    ctx.fill();
-    ctx.font = '700 10.5px "Segoe UI Variable Display", Inter, sans-serif';
-    ctx.fillStyle = col;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(app.name || 'A').charAt(0).toUpperCase(), rightX + 23, ry + 20.5);
+    const appIconImg = getScreenTimeAppIcon(app.icon);
+    if (appIconImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(rightX + 12, ry + 9, 22, 22, 5.5);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.fill();
+      ctx.clip();
+      ctx.drawImage(appIconImg, rightX + 13, ry + 10, 20, 20);
+      ctx.restore();
+    } else {
+      ctx.beginPath();
+      ctx.roundRect(rightX + 12, ry + 9, 22, 22, 6);
+      ctx.fillStyle = colorWithAlpha(col, 0.20);
+      ctx.fill();
+      ctx.font = '700 10.5px "Segoe UI Variable Display", Inter, sans-serif';
+      ctx.fillStyle = col;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(app.name || 'A').charAt(0).toUpperCase(), rightX + 23, ry + 20.5);
+    }
 
     ctx.font = '600 11px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#f4f4f5';
@@ -12907,9 +12903,9 @@ function truncateText(text, maxChars) {
 // -------------------------------------------------------------
 function renderNotificationCenterView(x, y, w, h) {
   const contentX = x + 20;
-  const contentY = y + 42;
+  const contentY = y + 26;
   const contentW = w - 40;
-  const contentH = h - 54;
+  const contentH = h - 38;
 
   // Header row: "Notification Center" on left, "Clear All" on right
   ctx.font = '700 16px "Segoe UI Variable Display", Inter, sans-serif';
@@ -12955,18 +12951,20 @@ function renderNotificationCenterView(x, y, w, h) {
   const itemsToShow = notificationList.slice(0, maxVisible);
 
   if (itemsToShow.length === 0) {
+    const emptyAvailH = Math.max(72, (y + h) - listY - 12);
+    const centerY = listY + Math.round(emptyAvailH * 0.48);
     ctx.save();
-    drawVectorSymbol(ctx, 'bell', x + w / 2, listY + 46, 22, '#64748b');
+    drawVectorSymbol(ctx, 'bell', x + w / 2, centerY - 18, 20, '#64748b');
 
     ctx.font = '600 13px "Segoe UI Variable Display", Inter, sans-serif';
     ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('All caught up', x + w / 2, listY + 84);
+    ctx.fillText('All caught up', x + w / 2, centerY + 10);
 
-    ctx.font = '400 11px "Segoe UI Variable Text", Inter, sans-serif';
+    ctx.font = '400 10.5px "Segoe UI Variable Text", Inter, sans-serif';
     ctx.fillStyle = '#64748b';
-    ctx.fillText('New notifications from Windows apps will appear here.', x + w / 2, listY + 106);
+    ctx.fillText('New notifications from Windows apps will appear here.', x + w / 2, centerY + 28);
     ctx.restore();
     return;
   }

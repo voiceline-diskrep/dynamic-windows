@@ -5,72 +5,112 @@
   <title>Settings & Preferences — Dynamic Windows</title>
   <style>
     :root {
-      --app-font-family: 'Segoe UI Variable Text', 'Segoe UI', -apple-system, sans-serif;
+      color-scheme: dark;
+      --app-font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+      --mac-bg: #1e1e1e;
+      --mac-sidebar: #252526;
+      --mac-card: rgba(255, 255, 255, 0.045);
+      --mac-card-border: rgba(255, 255, 255, 0.085);
+      --mac-divider: rgba(255, 255, 255, 0.07);
+      --mac-accent: #0a84ff;
+      --mac-accent-hover: #2191ff;
+      --mac-text: rgba(255, 255, 255, 0.92);
+      --mac-text-secondary: rgba(255, 255, 255, 0.54);
+      --mac-control-bg: rgba(255, 255, 255, 0.08);
+      --mac-control-hover: rgba(255, 255, 255, 0.13);
+      --mac-control-border: rgba(255, 255, 255, 0.10);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background-color: #0d0d11;
-      color: #e4e4e7;
+    html, body {
+      background-color: var(--mac-bg);
+      color: var(--mac-text);
       font-family: var(--app-font-family);
+      -webkit-font-smoothing: antialiased;
       user-select: none;
       display: flex;
+      width: 100%;
       height: 100vh;
       overflow: hidden;
     }
 
-    /* Sidebar Navigation */
+    /* macOS Overlay Dark Scrollbars */
+    ::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background-color: rgba(255, 255, 255, 0.18);
+      border-radius: 999px;
+      border: 3px solid transparent;
+      background-clip: content-box;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background-color: rgba(255, 255, 255, 0.34);
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+
+    /* macOS System Settings Sidebar */
     .sidebar {
-      width: 220px;
-      background-color: #121217;
+      width: 224px;
+      flex-shrink: 0;
+      background: linear-gradient(180deg, #272729 0%, #222224 100%);
       border-right: 1px solid rgba(255, 255, 255, 0.08);
-      padding: 20px 12px;
+      padding: 14px 10px 12px 10px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 2px;
+      overflow-y: auto;
     }
 
     .brand-header {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 6px 12px 18px 12px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-      margin-bottom: 12px;
+      padding: 6px 8px 14px 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      margin-bottom: 8px;
     }
 
     .brand-header img {
-      width: 24px;
-      height: 24px;
-      border-radius: 6px;
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
     }
 
     .brand-title {
-      font-size: 13.5px;
-      font-weight: 700;
+      font-size: 13px;
+      font-weight: 600;
       color: #ffffff;
-      letter-spacing: -0.2px;
+      letter-spacing: -0.15px;
     }
 
     .nav-item {
       display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 10px 14px;
-      border-radius: 8px;
-      color: #a1a1aa;
-      font-size: 13px;
+      gap: 10px;
+      padding: 6px 9px;
+      border-radius: 7px;
+      color: rgba(255, 255, 255, 0.82);
+      font-size: 12.5px;
       font-weight: 500;
       cursor: pointer;
-      transition: background 0.15s ease, color 0.15s ease;
+      transition: background-color 140ms ease, color 140ms ease;
     }
 
     .nav-item:hover {
-      background-color: rgba(255, 255, 255, 0.05);
+      background-color: rgba(255, 255, 255, 0.065);
       color: #ffffff;
     }
 
     .nav-item.active {
-      background-color: #2563eb;
+      background-color: var(--mac-accent);
       color: #ffffff;
       font-weight: 600;
     }
@@ -78,161 +118,166 @@
     .sidebar-exit-btn {
       display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 10px 14px;
-      border-radius: 8px;
-      color: #fca5a5;
-      font-size: 13px;
+      gap: 10px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      color: #ff6961;
+      font-size: 12.5px;
       font-weight: 500;
       cursor: pointer;
-      transition: background 0.15s ease, color 0.15s ease;
+      transition: background-color 140ms ease, color 140ms ease;
     }
 
     .sidebar-exit-btn:hover {
-      background-color: rgba(239, 68, 68, 0.15);
-      color: #ef4444;
+      background-color: rgba(255, 69, 58, 0.16);
+      color: #ff453a;
     }
 
+    /* macOS Colored Squircle Icon Badges in Sidebar */
     .nav-icon {
-      width: 18px;
-      height: 18px;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+      background-color: #636366;
+      color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.28);
     }
 
+    .nav-item[data-page="general"] .nav-icon { background: linear-gradient(180deg, #8e8e93 0%, #636366 100%); }
+    .nav-item[data-page="appearance"] .nav-icon { background: linear-gradient(180deg, #329aff 0%, #0a84ff 100%); }
+    .nav-item[data-page="clock"] .nav-icon { background: linear-gradient(180deg, #ffb340 0%, #ff9f0a 100%); }
+    .nav-item[data-page="audio"] .nav-icon { background: linear-gradient(180deg, #ff6482 0%, #ff375f 100%); }
+    .nav-item[data-page="system"] .nav-icon { background: linear-gradient(180deg, #7c7c82 0%, #525258 100%); }
+    .nav-item[data-page="media"] .nav-icon { background: linear-gradient(180deg, #d07ef8 0%, #bf5af2 100%); }
+    .nav-item[data-page="dropzone"] .nav-icon { background: linear-gradient(180deg, #5ac8fa 0%, #007aff 100%); }
+    .nav-item[data-page="ai"] .nav-icon { background: linear-gradient(180deg, #7d7aff 0%, #5e5ce6 100%); }
+    .nav-item[data-page="updates"] .nav-icon { background: linear-gradient(180deg, #4cd964 0%, #30d158 100%); }
+    .nav-item[data-page="about"] .nav-icon { background: linear-gradient(180deg, #64d2ff 0%, #0a84ff 100%); }
+    .sidebar-exit-btn .nav-icon { background: rgba(255, 69, 58, 0.18); color: #ff453a; box-shadow: none; }
+
     .nav-icon svg {
-      width: 16px;
-      height: 16px;
+      width: 13px;
+      height: 13px;
       stroke: currentColor;
       fill: none;
-      stroke-width: 1.8;
+      stroke-width: 2;
       stroke-linecap: round;
       stroke-linejoin: round;
-      transition: stroke 0.15s ease;
     }
 
     .brand-logo-badge {
       width: 26px;
       height: 26px;
       border-radius: 7px;
-      background: #18181b;
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: linear-gradient(180deg, #3a3a3c 0%, #1c1c1e 100%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
     }
 
-    .btn-speed {
-      padding: 6px 12px;
+    /* Segmented & Preset Buttons */
+    .btn-speed, .btn-opacity {
+      padding: 5px 11px;
       font-size: 12px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 6px;
-      color: #d4d4d8;
+      font-weight: 500;
+      background: var(--mac-control-bg);
+      border: 1px solid var(--mac-control-border);
+      border-radius: 7px;
+      color: rgba(255, 255, 255, 0.85);
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
     }
 
-    .btn-speed:hover {
-      background: rgba(255, 255, 255, 0.12);
+    .btn-speed:hover, .btn-opacity:hover {
+      background: var(--mac-control-hover);
       color: #ffffff;
-      border-color: rgba(255, 255, 255, 0.2);
     }
 
-    .btn-speed.active {
-      background: #2563eb;
+    .btn-speed:active, .btn-opacity:active {
+      transform: scale(0.96);
+    }
+
+    .btn-speed.active, .btn-opacity.active {
+      background: var(--mac-accent);
       color: #ffffff;
-      border-color: #3b82f6;
+      border-color: rgba(255, 255, 255, 0.22);
       font-weight: 600;
-    }
-
-    .btn-opacity {
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-size: 12px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      color: #d4d4d8;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-
-    .btn-opacity:hover {
-      background: rgba(255, 255, 255, 0.12);
-      border-color: rgba(255, 255, 255, 0.2);
-      color: #ffffff;
-    }
-
-    .btn-opacity.active {
-      background: #2563eb;
-      color: #ffffff;
-      border-color: #3b82f6;
-      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(10, 132, 255, 0.32);
     }
 
     /* Main Content Area */
     .content-area {
       flex: 1;
-      padding: 32px 36px;
+      padding: 24px 30px 32px 30px;
       overflow-y: auto;
-      background: radial-gradient(circle at top right, rgba(37, 99, 235, 0.04), transparent 400px);
+      background-color: var(--mac-bg);
     }
 
     .page {
       display: none;
-      animation: fadeIn 0.18s ease-out forwards;
+      max-width: 720px;
+      margin: 0 auto;
+      animation: macFadeIn 190ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
     }
 
     .page.active {
       display: block;
     }
 
-    @keyframes fadeIn {
+    @keyframes macFadeIn {
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
     }
 
     .page-title {
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 700;
       color: #ffffff;
-      margin-bottom: 6px;
-      letter-spacing: -0.3px;
+      margin-bottom: 16px;
+      letter-spacing: -0.35px;
     }
 
     .page-subtitle {
-      font-size: 13px;
-      color: #71717a;
-      margin-bottom: 24px;
+      font-size: 12.5px;
+      color: var(--mac-text-secondary);
+      margin-bottom: 18px;
     }
 
-    /* Settings Cards */
+    /* macOS Grouped Inset Cards */
     .card {
-      background-color: #16161c;
-      border: 1px solid rgba(255, 255, 255, 0.07);
-      border-radius: 12px;
-      margin-bottom: 20px;
+      background-color: var(--mac-card);
+      border: 1px solid var(--mac-card-border);
+      border-radius: 10px;
+      margin-bottom: 16px;
       overflow: hidden;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
     }
 
     .card-header {
-      padding: 14px 18px;
-      font-size: 13px;
+      padding: 10px 16px;
+      font-size: 11.5px;
       font-weight: 600;
-      color: #d4d4d8;
+      color: rgba(255, 255, 255, 0.56);
       background-color: rgba(255, 255, 255, 0.02);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      border-bottom: 1px solid var(--mac-divider);
+      letter-spacing: 0.1px;
     }
 
     .setting-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 14px 18px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+      gap: 14px;
+      padding: 11px 16px;
+      position: relative;
+      border-bottom: 1px solid var(--mac-divider);
     }
 
     .setting-row:last-child {
@@ -242,44 +287,57 @@
     .setting-info {
       display: flex;
       flex-direction: column;
-      gap: 3px;
-      max-width: 70%;
+      gap: 2px;
+      max-width: 68%;
     }
 
     .setting-label {
       font-size: 13px;
-      font-weight: 600;
-      color: #f4f4f5;
+      font-weight: 500;
+      color: var(--mac-text);
+      letter-spacing: -0.1px;
     }
 
     .setting-desc {
-      font-size: 12px;
-      color: #a1a1aa;
+      font-size: 11.5px;
+      color: var(--mac-text-secondary);
       line-height: 1.4;
     }
 
-    /* Modern Toggle Switch */
+    .setting-desc code {
+      background: rgba(255, 255, 255, 0.08);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.82);
+    }
+
+    /* Authentic macOS Spring Toggle Switch (Mathematically Centered) */
     .switch {
       position: relative;
       display: inline-block;
-      width: 44px;
-      height: 24px;
+      width: 38px;
+      height: 22px;
+      flex-shrink: 0;
     }
 
     .switch input {
+      position: absolute;
       opacity: 0;
       width: 0;
       height: 0;
+      pointer-events: none;
     }
 
     .slider {
       position: absolute;
       cursor: pointer;
       inset: 0;
-      background-color: #27272a;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 24px;
-      transition: background-color 180ms cubic-bezier(0.2, 0, 0, 1), border-color 180ms cubic-bezier(0.2, 0, 0, 1);
+      background-color: rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+      border-radius: 999px;
+      transition: background-color 220ms cubic-bezier(0.25, 0.8, 0.25, 1),
+                  box-shadow 220ms cubic-bezier(0.25, 0.8, 0.25, 1);
     }
 
     .slider:before {
@@ -288,74 +346,185 @@
       height: 18px;
       width: 18px;
       left: 2px;
-      bottom: 2px;
+      top: 2px;
       background-color: #ffffff;
       border-radius: 999px;
-      transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), width 150ms cubic-bezier(0.2, 0, 0, 1);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.36), 0 0 1px rgba(0, 0, 0, 0.2);
+      transition: transform 280ms cubic-bezier(0.22, 1.22, 0.36, 1),
+                  width 160ms cubic-bezier(0.25, 0.8, 0.25, 1);
+      will-change: transform, width;
     }
 
     .switch:active .slider:before {
       width: 22px;
     }
 
-    input:checked + .slider {
-      background-color: #2563eb;
-      border-color: #3b82f6;
+    .switch input:checked + .slider {
+      background-color: var(--mac-accent);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
     }
 
-    input:checked + .slider:before {
-      transform: translateX(20px);
-    }
-
-    .switch:active input:checked + .slider:before {
+    .switch input:checked + .slider:before {
       transform: translateX(16px);
     }
 
-    /* Buttons & Inputs */
+    .switch:active input:checked + .slider:before {
+      transform: translateX(12px);
+    }
+
+    /* macOS Native Push Buttons */
     .btn {
-      background-color: #22222a;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      color: #ffffff;
-      font-size: 12.5px;
+      background-color: var(--mac-control-bg);
+      border: 1px solid var(--mac-control-border);
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 12px;
       font-weight: 500;
-      padding: 8px 16px;
-      border-radius: 8px;
+      padding: 6px 12px;
+      border-radius: 7px;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), transform 80ms cubic-bezier(0.2, 0, 0, 1);
+      justify-content: center;
+      gap: 6px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
     }
 
     .btn:active {
-      transform: scale(0.97);
+      transform: scale(0.96);
     }
 
     .btn:hover {
-      background-color: #2d2d38;
-      border-color: rgba(255, 255, 255, 0.2);
+      background-color: var(--mac-control-hover);
+      border-color: rgba(255, 255, 255, 0.18);
+      color: #ffffff;
     }
 
     .btn-primary {
-      background-color: #2563eb;
-      border-color: #3b82f6;
+      background-color: var(--mac-accent);
+      border-color: rgba(255, 255, 255, 0.2);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px rgba(10, 132, 255, 0.28);
+    }
+
+    .btn-primary:hover {
+      background-color: var(--mac-accent-hover);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    /* macOS Resting Bar Metric Chips */
+    .metric-chips-grid {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px;
+      background: rgba(0, 0, 0, 0.22);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 9px;
+    }
+
+    .btn-metric-chip {
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: rgba(255, 255, 255, 0.78);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 100ms ease, box-shadow 160ms ease;
+    }
+
+    .btn-metric-chip:hover {
+      background: rgba(255, 255, 255, 0.11);
+      color: #ffffff;
+    }
+
+    .btn-metric-chip:active {
+      transform: scale(0.96);
+    }
+
+    .btn-metric-chip svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      opacity: 0.78;
+    }
+
+    .btn-metric-chip.btn-primary {
+      background: rgba(10, 132, 255, 0.22);
+      border-color: rgba(10, 132, 255, 0.75);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 6px rgba(10, 132, 255, 0.22);
+    }
+
+    .btn-metric-chip.btn-primary svg {
+      stroke: #64b5ff;
+      opacity: 1;
+    }
+
+    .metric-count-pill {
+      font-size: 11px;
+      font-weight: 600;
+      color: #64b5ff;
+      background: rgba(10, 132, 255, 0.14);
+      border: 1px solid rgba(10, 132, 255, 0.28);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* macOS Native Selects & Inputs */
+    select {
+      background-color: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 7px;
+      color: #ffffff;
+      font-family: var(--app-font-family);
+      font-size: 12px;
+      padding: 6px 10px;
+      outline: none;
+      cursor: pointer;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+
+    select:hover {
+      background-color: rgba(255, 255, 255, 0.12);
+    }
+
+    select:focus {
+      border-color: var(--mac-accent);
+    }
+
+    select option {
+      background-color: #2c2c2e;
+      color: #ffffff;
     }
 
     /* Tactile Physics /dial Machined Ruler Scrubber */
     .dial-wrap {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
       user-select: none;
       -webkit-user-select: none;
     }
     .dial-window {
       position: relative;
       width: 196px;
-      height: 44px;
-      background-color: #101014;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 10px;
+      height: 40px;
+      background-color: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 9px;
       overflow: hidden;
       cursor: grab;
       touch-action: pan-y;
@@ -371,7 +540,7 @@
       bottom: 4px;
       left: 50%;
       width: 2px;
-      background-color: #38bdf8;
+      background-color: var(--mac-accent);
       border-radius: 2px;
       transform: translateX(-50%);
       z-index: 4;
@@ -397,33 +566,29 @@
     }
     .dial-tick-line {
       width: 1.5px;
-      height: 12px;
-      background-color: #48484e;
+      height: 11px;
+      background-color: rgba(255, 255, 255, 0.25);
       border-radius: 1px;
     }
     .dial-tick.major .dial-tick-line {
       width: 2px;
-      height: 20px;
+      height: 18px;
       background-color: #ffffff;
     }
     .dial-tick-label {
-      font-family: 'Consolas', 'JetBrains Mono', monospace;
+      font-family: 'SF Mono', 'Consolas', monospace;
       font-size: 8.5px;
-      color: #a1a1aa;
+      color: rgba(255, 255, 255, 0.55);
       margin-top: 2px;
       font-variant-numeric: tabular-nums;
     }
 
-    .btn-primary:hover {
-      background-color: #1d4ed8;
-    }
-
     .input-text {
-      background-color: #1a1a22;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 6px;
-      color: #f4f4f5;
-      padding: 6px 12px;
+      background-color: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 7px;
+      color: #ffffff;
+      padding: 6px 10px;
       font-size: 12.5px;
       width: 90px;
       text-align: center;
@@ -431,47 +596,62 @@
     }
 
     .input-text:focus {
-      border-color: #2563eb;
+      border-color: var(--mac-accent);
     }
 
     .badge {
       display: inline-block;
-      padding: 3px 8px;
-      border-radius: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
       font-size: 11px;
       font-weight: 600;
-      background-color: rgba(34, 197, 94, 0.15);
-      color: #4ade80;
-      border: 1px solid rgba(34, 197, 94, 0.3);
+      background-color: rgba(48, 209, 88, 0.16);
+      color: #30d158;
+      border: 1px solid rgba(48, 209, 88, 0.30);
     }
 
     /* Update Box */
     .update-box {
-      padding: 16px 20px;
-      background-color: #14141a;
+      padding: 14px 16px;
+      background-color: rgba(0, 0, 0, 0.25);
       border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
       margin-top: 12px;
     }
 
     .update-status-text {
-      font-size: 13px;
-      margin-bottom: 12px;
+      font-size: 12.5px;
+      margin-bottom: 10px;
       line-height: 1.5;
     }
 
     .release-notes-box {
-      background-color: #0c0c10;
-      border: 1px solid rgba(255, 255, 255, 0.05);
-      border-radius: 6px;
-      padding: 12px;
-      font-family: Consolas, monospace;
+      background-color: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 7px;
+      padding: 10px 12px;
+      font-family: 'SF Mono', Consolas, monospace;
       font-size: 11.5px;
       max-height: 140px;
       overflow-y: auto;
       white-space: pre-wrap;
-      color: #a1a1aa;
+      color: rgba(255, 255, 255, 0.65);
       margin-top: 10px;
+    }
+
+    /* Tab Order Row */
+    .tab-order-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.065);
+      border-radius: 8px;
+      transition: background-color 140ms ease;
+    }
+    .tab-order-row:hover {
+      background: rgba(255, 255, 255, 0.055);
     }
   </style>
 </head>
@@ -611,7 +791,7 @@
           <div class="dial-wrap">
             <div class="dial-window" id="dial-opacity-win"><div class="dial-center-needle"></div><div class="dial-track" id="dial-opacity-track"></div></div>
             <input type="hidden" id="setting-islandOpacity" value="95">
-            <span id="opacity-value-badge" style="font-size: 13px; font-weight: 600; color: #ffffff; background: rgba(37,99,235,0.22); border: 1px solid rgba(37,99,235,0.45); padding: 3px 8px; border-radius: 6px; width: 52px; text-align: center; font-variant-numeric: tabular-nums;">95%</span>
+            <span id="opacity-value-badge" style="font-size: 12px; font-weight: 600; color: #ffffff; background: rgba(10,132,255,0.20); border: 1px solid rgba(10,132,255,0.42); padding: 3px 8px; border-radius: 6px; width: 50px; text-align: center; font-variant-numeric: tabular-nums;">95%</span>
           </div>
         </div>
         <div class="setting-row">
@@ -665,7 +845,7 @@
           <div class="dial-wrap">
             <div class="dial-window" id="dial-speed-win"><div class="dial-center-needle"></div><div class="dial-track" id="dial-speed-track"></div></div>
             <input type="hidden" id="setting-animationSpeed" value="0.6">
-            <span id="speed-value-badge" style="font-size: 13px; font-weight: 600; color: #ffffff; background: rgba(37,99,235,0.22); border: 1px solid rgba(37,99,235,0.45); padding: 3px 8px; border-radius: 6px; width: 48px; text-align: center; font-variant-numeric: tabular-nums;">0.6x</span>
+            <span id="speed-value-badge" style="font-size: 12px; font-weight: 600; color: #ffffff; background: rgba(10,132,255,0.20); border: 1px solid rgba(10,132,255,0.42); padding: 3px 8px; border-radius: 6px; width: 46px; text-align: center; font-variant-numeric: tabular-nums;">0.6x</span>
           </div>
         </div>
         <div class="setting-row" style="border-top: 1px solid rgba(255, 255, 255, 0.05); padding-top: 12px;">
@@ -722,20 +902,20 @@
             <span class="setting-desc">Place 1 tall widget or 2 stacked widgets per column. Empty side columns automatically center the middle column.</span>
           </div>
           <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
-            <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 11px; font-weight: 600; color: #94a3b8;">LEFT SLOT</span>
-              <select class="home-slot-select" data-slot="left" data-idx="0" style="background: #18181b; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 5px 8px; color: #fff; font-size: 12px;"></select>
-              <select class="home-slot-select" data-slot="left" data-idx="1" style="background: #18181b; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 5px 8px; color: #cbd5e1; font-size: 11.5px;"></select>
+            <div style="background: rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 7px;">
+              <span style="font-size: 10.5px; font-weight: 600; color: rgba(255,255,255,0.55); letter-spacing: 0.4px;">LEFT SLOT</span>
+              <select class="home-slot-select" data-slot="left" data-idx="0"></select>
+              <select class="home-slot-select" data-slot="left" data-idx="1"></select>
             </div>
-            <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 11px; font-weight: 600; color: #38bdf8;">CENTER SLOT</span>
-              <select class="home-slot-select" data-slot="center" data-idx="0" style="background: #18181b; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 5px 8px; color: #fff; font-size: 12px;"></select>
-              <select class="home-slot-select" data-slot="center" data-idx="1" style="background: #18181b; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 5px 8px; color: #cbd5e1; font-size: 11.5px;"></select>
+            <div style="background: rgba(10,132,255,0.06); border: 1px solid rgba(10,132,255,0.25); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 7px;">
+              <span style="font-size: 10.5px; font-weight: 600; color: #64b5ff; letter-spacing: 0.4px;">CENTER SLOT</span>
+              <select class="home-slot-select" data-slot="center" data-idx="0"></select>
+              <select class="home-slot-select" data-slot="center" data-idx="1"></select>
             </div>
-            <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 11px; font-weight: 600; color: #94a3b8;">RIGHT SLOT</span>
-              <select class="home-slot-select" data-slot="right" data-idx="0" style="background: #18181b; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 5px 8px; color: #fff; font-size: 12px;"></select>
-              <select class="home-slot-select" data-slot="right" data-idx="1" style="background: #18181b; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 5px 8px; color: #cbd5e1; font-size: 11.5px;"></select>
+            <div style="background: rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 7px;">
+              <span style="font-size: 10.5px; font-weight: 600; color: rgba(255,255,255,0.55); letter-spacing: 0.4px;">RIGHT SLOT</span>
+              <select class="home-slot-select" data-slot="right" data-idx="0"></select>
+              <select class="home-slot-select" data-slot="right" data-idx="1"></select>
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
@@ -838,7 +1018,7 @@
           <div class="dial-wrap">
             <div class="dial-window" id="dial-volume-win"><div class="dial-center-needle"></div><div class="dial-track" id="dial-volume-track"></div></div>
             <input type="hidden" id="setting-soundVolume" value="70">
-            <span id="sound-volume-badge" style="font-size: 13px; font-weight: 600; color: #ffffff; background: rgba(37,99,235,0.22); border: 1px solid rgba(37,99,235,0.45); padding: 3px 8px; border-radius: 6px; width: 52px; text-align: center; font-variant-numeric: tabular-nums;">70%</span>
+            <span id="sound-volume-badge" style="font-size: 12px; font-weight: 600; color: #ffffff; background: rgba(10,132,255,0.20); border: 1px solid rgba(10,132,255,0.42); padding: 3px 8px; border-radius: 6px; width: 50px; text-align: center; font-variant-numeric: tabular-nums;">70%</span>
             <button class="btn" id="btn-test-sound" type="button" style="padding: 4px 10px; font-size: 12px; font-weight: 600;">Test</button>
           </div>
         </div>
@@ -900,17 +1080,32 @@
             <span class="slider"></span>
           </label>
         </div>
-        <div class="setting-row" id="row-always-show-metrics" style="flex-direction: column; align-items: stretch; gap: 8px;">
+        <div class="setting-row" id="row-always-show-metrics" style="flex-direction: column; align-items: stretch; gap: 10px;">
           <div style="display: flex; justify-content: space-between; align-items: center;">
-            <span class="setting-label" style="font-size: 12px; color: #cbd5e1;">Resting Bar Metrics (Max 3)</span>
-            <span id="always-show-count-badge" style="font-size: 11px; font-weight: 600; color: #38bdf8;">1 / 3 selected</span>
+            <span class="setting-label" style="font-size: 12.5px;">Resting Bar Metrics (Max 3)</span>
+            <span id="always-show-count-badge" class="metric-count-pill">1 / 3 selected</span>
           </div>
-          <div id="always-show-chips" style="display: flex; gap: 6px; flex-wrap: wrap;">
-            <button type="button" class="btn btn-metric-chip" data-metric="cpu" style="padding: 5px 11px; font-size: 12px;">CPU %</button>
-            <button type="button" class="btn btn-metric-chip" data-metric="ram" style="padding: 5px 11px; font-size: 12px;">RAM %</button>
-            <button type="button" class="btn btn-metric-chip" data-metric="gpu" style="padding: 5px 11px; font-size: 12px;">GPU %</button>
-            <button type="button" class="btn btn-metric-chip" data-metric="net" style="padding: 5px 11px; font-size: 12px;">Internet</button>
-            <button type="button" class="btn btn-metric-chip" data-metric="battery" id="chip-metric-battery" style="display: none; padding: 5px 11px; font-size: 12px;">Battery %</button>
+          <div id="always-show-chips" class="metric-chips-grid">
+            <button type="button" class="btn-metric-chip" data-metric="cpu">
+              <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path></svg>
+              <span>CPU %</span>
+            </button>
+            <button type="button" class="btn-metric-chip" data-metric="ram">
+              <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2"></rect><path d="M7 11v2M11 11v2M15 11v2M7 17v2M17 17v2"></path></svg>
+              <span>RAM %</span>
+            </button>
+            <button type="button" class="btn-metric-chip" data-metric="gpu">
+              <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="9" cy="12" r="2.5"></circle><circle cx="16" cy="12" r="2.5"></circle></svg>
+              <span>GPU %</span>
+            </button>
+            <button type="button" class="btn-metric-chip" data-metric="net">
+              <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><circle cx="12" cy="19" r="1"></circle></svg>
+              <span>Internet</span>
+            </button>
+            <button type="button" class="btn-metric-chip" data-metric="battery" id="chip-metric-battery" style="display: none;">
+              <svg viewBox="0 0 24 24"><rect x="2" y="7" width="18" height="10" rx="2"></rect><line x1="22" y1="11" x2="22" y2="13"></line></svg>
+              <span>Battery %</span>
+            </button>
           </div>
         </div>
         <div class="setting-row">
@@ -1859,31 +2054,31 @@
         if (!meta) return;
         const isVisible = meta.locked || !currentTabHidden.includes(tabId);
         const row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:8px;';
+        row.className = 'tab-order-row';
 
         const left = document.createElement('div');
-        left.style.cssText = 'display:flex;align-items:center;gap:10px;';
+        left.style.cssText = 'display:flex;align-items:center;gap:8px;';
         const title = document.createElement('span');
         title.textContent = meta.label;
-        title.style.cssText = 'font-size:12.5px;font-weight:600;color:' + (isVisible ? '#f4f4f5' : '#71717a') + ';';
+        title.style.cssText = 'font-size:12.5px;font-weight:500;color:' + (isVisible ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.42)') + ';';
         left.appendChild(title);
         if (meta.locked) {
           const badge = document.createElement('span');
           badge.textContent = 'Required';
-          badge.style.cssText = 'font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,0.08);color:#a1a1aa;';
+          badge.style.cssText = 'font-size:10px;font-weight:500;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.58);';
           left.appendChild(badge);
         }
 
         const right = document.createElement('div');
-        right.style.cssText = 'display:flex;align-items:center;gap:8px;';
+        right.style.cssText = 'display:flex;align-items:center;gap:6px;';
 
         const btnUp = document.createElement('button');
         btnUp.type = 'button';
         btnUp.className = 'btn';
         btnUp.textContent = '↑';
-        btnUp.style.cssText = 'padding:3px 8px;font-size:11px;';
+        btnUp.style.cssText = 'padding:3px 8px;font-size:11px;min-width:26px;';
         btnUp.disabled = idx === 0;
-        btnUp.style.opacity = idx === 0 ? '0.35' : '1';
+        btnUp.style.opacity = idx === 0 ? '0.32' : '1';
         btnUp.addEventListener('click', () => {
           if (idx <= 0) return;
           const tmp = currentTabOrder[idx - 1];
@@ -1897,9 +2092,9 @@
         btnDown.type = 'button';
         btnDown.className = 'btn';
         btnDown.textContent = '↓';
-        btnDown.style.cssText = 'padding:3px 8px;font-size:11px;';
+        btnDown.style.cssText = 'padding:3px 8px;font-size:11px;min-width:26px;';
         btnDown.disabled = idx === currentTabOrder.length - 1;
-        btnDown.style.opacity = idx === currentTabOrder.length - 1 ? '0.35' : '1';
+        btnDown.style.opacity = idx === currentTabOrder.length - 1 ? '0.32' : '1';
         btnDown.addEventListener('click', () => {
           if (idx >= currentTabOrder.length - 1) return;
           const tmp = currentTabOrder[idx + 1];
@@ -1911,7 +2106,9 @@
 
         const labelSwitch = document.createElement('label');
         labelSwitch.className = 'switch';
-        labelSwitch.style.cssText = 'width:38px;height:20px;' + (meta.locked ? 'opacity:0.45;pointer-events:none;' : '');
+        if (meta.locked) {
+          labelSwitch.style.cssText = 'opacity:0.42;pointer-events:none;';
+        }
         const chk = document.createElement('input');
         chk.type = 'checkbox';
         chk.checked = isVisible;
