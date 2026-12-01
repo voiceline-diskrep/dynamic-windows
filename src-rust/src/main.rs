@@ -1834,7 +1834,7 @@ fn main() {
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top(true)
-        .with_resizable(false)
+        .with_resizable(true)
         .with_skip_taskbar(true)
         .with_undecorated_shadow(false)
         .with_visible(false)
@@ -1844,8 +1844,11 @@ fn main() {
     let hwnd_raw = island_window.hwnd();
     overlay_hwnd.store(hwnd_raw, Ordering::SeqCst);
     let _ = island_window.set_ignore_cursor_events(true);
+    // Apply WS_EX_TOOLWINDOW while hidden so Windows never registers it in Alt+Tab,
+    // then show via tao's set_visible(true) BEFORE building WebView2 so wry initializes visible.
     sys_win::apply_overlay_styles(hwnd_raw);
-    sys_win::show_overlay_no_activate(hwnd_raw);
+    island_window.set_visible(true);
+    island_window.set_always_on_top(true);
 
     let p_ipc = proxy.clone();
     let p_dd = proxy.clone();
@@ -1893,7 +1896,6 @@ fn main() {
         .expect("Failed to initialize WebView2");
     allow_webview_microphone(&island_webview);
     sys_win::apply_overlay_styles(hwnd_raw);
-    sys_win::show_overlay_no_activate(hwnd_raw);
 
     // System Tray
     let tray_menu = Menu::new();
@@ -2445,7 +2447,8 @@ fn main() {
                 UserEvent::SetOverlayVisible(visible) => {
                     if visible {
                         sys_win::apply_overlay_styles(island_window.hwnd());
-                        sys_win::show_overlay_no_activate(island_window.hwnd());
+                        island_window.set_visible(true);
+                        island_window.set_always_on_top(true);
                     } else {
                         island_window.set_visible(false);
                     }
@@ -2464,7 +2467,8 @@ fn main() {
                         state.ignore_mouse.store(false, Ordering::SeqCst);
                         let _ = island_window.set_ignore_cursor_events(false);
                         sys_win::apply_overlay_styles(island_window.hwnd());
-                        sys_win::show_overlay_no_activate(island_window.hwnd());
+                        island_window.set_visible(true);
+                        island_window.set_always_on_top(true);
                         island_window.set_focus();
                     } else {
                         if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
@@ -2490,11 +2494,14 @@ fn main() {
                         state.ignore_mouse.store(true, Ordering::SeqCst);
                         let _ = island_window.set_ignore_cursor_events(true);
                         sys_win::apply_overlay_styles(island_window.hwnd());
-                        sys_win::show_overlay_no_activate(island_window.hwnd());
+                        island_window.set_visible(true);
+                        island_window.set_always_on_top(true);
                     } else {
                         // Position and width never changed; only trim height back to ISLAND_H so WebView2 resizes seamlessly
                         island_window.set_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H));
                         sys_win::apply_overlay_styles(island_window.hwnd());
+                        island_window.set_visible(true);
+                        island_window.set_always_on_top(true);
                     }
                 }
                 UserEvent::TriggerOnboarding => {
@@ -2669,7 +2676,8 @@ fn main() {
                         set_game_mode(&state, &proxy, !cur, "shortcut");
                     } else if id == hk_untuck_id {
                         sys_win::apply_overlay_styles(island_window.hwnd());
-                        sys_win::show_overlay_no_activate(island_window.hwnd());
+                        island_window.set_visible(true);
+                        island_window.set_always_on_top(true);
                         dispatch_to_webview(&island_webview, "untuck-island", &Value::Null);
                     } else if id == hk_tuck_id {
                         dispatch_to_webview(&island_webview, "toggle-tuck", &Value::Null);

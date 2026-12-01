@@ -4561,9 +4561,11 @@ try {
         }, 420);
       } else if (currentUserName) {
         activeGreeting = getNextPersonalizedGreeting(currentUserName);
-        setTimeout(() => {
-          showPersonalizedBanner(activeGreeting, 'Personalized Dynamic Island');
-        }, 500);
+        if (!__initState.startupIntro) {
+          setTimeout(() => {
+            showPersonalizedBanner(activeGreeting, 'Personalized Dynamic Island');
+          }, 500);
+        }
       }
       if (res.config.animationSpeed) {
         const val = parseFloat(res.config.animationSpeed);
