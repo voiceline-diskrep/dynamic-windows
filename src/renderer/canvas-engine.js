@@ -1153,7 +1153,6 @@ function snoozeActiveAlarm() {
   dismissActiveAlarm();
 }
 let islandOpacity = 0.95;
-let liquidGlassEnabled = false;
 let liteModeEnabled = false;
 let reducedMotionEnabled = false;
 
@@ -2853,47 +2852,6 @@ function getProviderLogoImage(provider) {
   return providerLogoCache[key];
 }
 
-// Liquid Glass Real Desktop Backdrop Capture (throttled, only active when liquidGlassEnabled)
-let liquidBackdropImg = null;
-let liquidBackdropPending = false;
-let liquidBackdropLastAt = 0;
-let liquidBackdropLastRectSig = '';
-
-function requestLiquidBackdropCapture(x, y, w, h) {
-  if (!liquidGlassEnabled || liteModeEnabled || liquidBackdropPending) return;
-  if (w < 24 || h < 16) return;
-  const now = performance.now();
-  const rectSig = `${Math.round(x / 2)},${Math.round(y / 2)},${Math.round(w / 2)},${Math.round(h / 2)}`;
-  const moved = rectSig !== liquidBackdropLastRectSig;
-  const minInterval = moved ? 180 : 750;
-  if (now - liquidBackdropLastAt < minInterval) return;
-
-  liquidBackdropPending = true;
-  liquidBackdropLastAt = now;
-  liquidBackdropLastRectSig = rectSig;
-  try {
-    ipcRenderer.invoke('capture-liquid-backdrop', { x, y, w, h }).then(res => {
-      liquidBackdropPending = false;
-      if (!liquidGlassEnabled) {
-        liquidBackdropImg = null;
-        return;
-      }
-      if (res && res.dataUrl) {
-        const nextImg = new Image();
-        nextImg.onload = () => {
-          liquidBackdropImg = nextImg;
-          requestFrame();
-        };
-        nextImg.src = res.dataUrl;
-      }
-    }).catch(() => {
-      liquidBackdropPending = false;
-    });
-  } catch (e) {
-    liquidBackdropPending = false;
-  }
-}
-
 // High-DPI Canvas Resizing
 let dpr = 1;
 function resizeCanvas() {
@@ -3125,7 +3083,6 @@ canvas.addEventListener('mousemove', (e) => {
       }
       isHovered = true;
       setIgnoreMouseEventsCached(false);
-      if (liquidGlassEnabled) requestFrame();
     } else {
       if (isHovered && !leaveTimer && !isInlineModalOpen && !isNotesEditorFocused() && !voiceSessionTarget) {
         leaveTimer = setTimeout(() => {
@@ -4267,16 +4224,6 @@ ipcRenderer.on('island-opacity-changed', (event, data) => {
     requestFrame();
   }
 });
-ipcRenderer.on('liquid-glass-toggled', (event, data) => {
-  if (data && typeof data.enabled === 'boolean') {
-    liquidGlassEnabled = data.enabled;
-    if (!liquidGlassEnabled) {
-      liquidBackdropImg = null;
-      liquidBackdropLastRectSig = '';
-    }
-    requestFrame();
-  }
-});
 function applyTabBarConfig(cfg) {
   if (!cfg || typeof cfg !== 'object') return;
   if (typeof cfg.tabBarPosition === 'string' && ['left', 'top', 'right', 'bottom'].includes(cfg.tabBarPosition)) {
@@ -4509,9 +4456,6 @@ try {
       }
       if (typeof res.config.islandOpacity === 'number') {
         islandOpacity = Math.max(0.4, Math.min(1.0, res.config.islandOpacity));
-      }
-      if (typeof res.config.liquidGlass === 'boolean') {
-        liquidGlassEnabled = res.config.liquidGlass;
       }
       applyTabBarConfig(res.config);
       if (typeof res.config.liteMode === 'boolean') {
@@ -5064,7 +5008,6 @@ function animate(now) {
         if (animProgress < 0.01 && !isHovered) {
           idleTrimmed = true;
           if (typeof clearShadowSpriteCache === 'function') clearShadowSpriteCache();
-          if (!liquidGlassEnabled) liquidBackdropImg = null;
           ipcRenderer.send('trim-idle-memory');
         }
       }, 10000);
@@ -5601,27 +5544,6 @@ function drawBlurredCapsuleShadow(targetCtx, opts) {
   targetCtx.drawImage(entry.canvas, x - entry.padX, useBezelLump ? 0 : (y - entry.padTop));
 }
 
-function getLiquidGlassTokens(enabled = liquidGlassEnabled) {
-  if (!enabled) {
-    return {
-      enabled: false,
-      cardBg: 'rgba(255, 255, 255, 0.055)',
-      cardBgHover: 'rgba(255, 255, 255, 0.11)',
-      cardBorder: 'rgba(255, 255, 255, 0.09)',
-      navPillBg: 'rgba(255, 255, 255, 0.15)',
-      navPillBorder: 'rgba(255, 255, 255, 0.24)'
-    };
-  }
-  return {
-    enabled: true,
-    cardBg: 'rgba(255, 255, 255, 0.075)',
-    cardBgHover: 'rgba(255, 255, 255, 0.145)',
-    cardBorder: 'rgba(255, 255, 255, 0.17)',
-    navPillBg: 'rgba(255, 255, 255, 0.20)',
-    navPillBorder: 'rgba(255, 255, 255, 0.38)'
-  };
-}
-
 function paintCapsuleSurface(c, {
   x, y, w, h,
   radius,
@@ -5676,183 +5598,33 @@ function paintCapsuleSurface(c, {
     ? accentTintPalette
     : (accentTintColor ? [accentTintColor] : null);
 
-  if (!liquidGlassEnabled) {
-    const grad = c.createLinearGradient(x, y, x, y + h);
-    grad.addColorStop(0.0, `rgba(16, 16, 20, ${islandOpacity})`);
-    grad.addColorStop(0.5, `rgba(8, 8, 10, ${islandOpacity})`);
-    grad.addColorStop(1.0, `rgba(2, 2, 4, ${islandOpacity})`);
-
-    c.save();
-    tracePath();
-    c.fillStyle = grad;
-    c.fill();
-    if (accentTintStrength > 0.05 && palette) {
-      c.clip();
-      const c0 = palette[0];
-      const c1 = palette[1] || c0;
-      const c2 = palette[2] || c1;
-      const artGrad = c.createLinearGradient(x, y, x + w, y + h);
-      artGrad.addColorStop(0.0, colorWithAlpha(c0, 0.38 * accentTintStrength));
-      artGrad.addColorStop(0.5, colorWithAlpha(c1, 0.28 * accentTintStrength));
-      artGrad.addColorStop(1.0, colorWithAlpha(c2, 0.24 * accentTintStrength));
-      c.fillStyle = artGrad;
-      c.fillRect(x - 24, y, w + 48, h);
-    }
-    c.restore();
-
-    traceRim();
-    c.lineWidth = 1;
-    c.strokeStyle = rimColor;
-    c.stroke();
-    return;
-  }
-
-  // Apple Optical Liquid Glass Mode: real desktop edge-lens refraction distortion, neutral optical tint, zero rainbow
-  requestLiquidBackdropCapture(x, y, w, h);
-
-  const glassFactor = 0.42 + 0.16 * Math.max(0, Math.min(1, p));
-  const baseGlassAlpha = Math.max(0.36, Math.min(0.62, islandOpacity * glassFactor));
+  const grad = c.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0.0, `rgba(16, 16, 20, ${islandOpacity})`);
+  grad.addColorStop(0.5, `rgba(8, 8, 10, ${islandOpacity})`);
+  grad.addColorStop(1.0, `rgba(2, 2, 4, ${islandOpacity})`);
 
   c.save();
   tracePath();
-  c.clip();
-
-  // 1. Real Desktop Backdrop with Curved Border Lens Distortion (elongates text/edges near glass borders)
-  if (liquidBackdropImg && liquidBackdropImg.complete && liquidBackdropImg.naturalWidth > 0 && w > 36 && h > 24) {
-    const iw = liquidBackdropImg.naturalWidth;
-    const ih = liquidBackdropImg.naturalHeight;
-    const edgeX = Math.min(18, Math.max(8, Math.round(w * 0.08)));
-    const edgeY = Math.min(14, Math.max(6, Math.round(h * 0.10)));
-
-    c.save();
-    // Base center pass (clean, undistorted interior)
-    c.globalAlpha = 0.88;
-    c.drawImage(liquidBackdropImg, 0, 0, iw, ih, x, y, w, h);
-
-    // Left & Right border optical lens stretch (magnifies/elongates horizontal widths near vertical borders)
-    const stripsX = 5;
-    const stripDstW = edgeX / stripsX;
-    for (let i = 0; i < stripsX; i++) {
-      // t = 0 at outermost border (strongest stretch), t = 1 at inner edge of bevel (normal 1:1)
-      const t = i / stripsX;
-      const lensScale = 0.46 + 0.54 * (t * t); // outer edge samples narrower slice -> stretches horizontally
-      // Left border strip
-      const dstLx = x + i * stripDstW;
-      const srcLx = ((i * stripDstW) / w) * iw;
-      const srcLw = Math.max(1, ((stripDstW * lensScale) / w) * iw);
-      c.drawImage(liquidBackdropImg, srcLx, 0, srcLw, ih, dstLx, y, stripDstW + 0.6, h);
-
-      // Right border strip (mirrored)
-      const dstRx = x + w - (i + 1) * stripDstW;
-      const srcRw = Math.max(1, ((stripDstW * lensScale) / w) * iw);
-      const srcRx = Math.max(0, iw - ((i * stripDstW) / w) * iw - srcRw);
-      c.drawImage(liquidBackdropImg, srcRx, 0, srcRw, ih, dstRx, y, stripDstW + 0.6, h);
-    }
-
-    // Top & Bottom border optical lens stretch (magnifies vertical widths near horizontal borders)
-    const stripsY = 4;
-    const stripDstH = edgeY / stripsY;
-    for (let i = 0; i < stripsY; i++) {
-      const t = i / stripsY;
-      const lensScale = 0.50 + 0.50 * (t * t);
-      // Top border strip
-      const dstTy = y + i * stripDstH;
-      const srcTy = ((i * stripDstH) / h) * ih;
-      const srcTh = Math.max(1, ((stripDstH * lensScale) / h) * ih);
-      c.drawImage(liquidBackdropImg, 0, srcTy, iw, srcTh, x, dstTy, w, stripDstH + 0.6);
-
-      // Bottom border strip
-      const dstBy = y + h - (i + 1) * stripDstH;
-      const srcBh = Math.max(1, ((stripDstH * lensScale) / h) * ih);
-      const srcBy = Math.max(0, ih - ((i * stripDstH) / h) * ih - srcBh);
-      c.drawImage(liquidBackdropImg, 0, srcBy, iw, srcBh, x, dstBy, w, stripDstH + 0.6);
-    }
-    c.restore();
-  }
-
-  // 2. Neutral smoked optical glass tint (clearer center, slightly denser smoked bevel edges)
-  const cxGlass = x + w * 0.5;
-  const cyGlass = y + h * 0.45;
-  const lensRad = Math.max(w, h) * 0.68;
-  const bodyGrad = c.createRadialGradient(cxGlass, cyGlass, Math.min(w, h) * 0.08, cxGlass, cyGlass, lensRad);
-  bodyGrad.addColorStop(0.0, `rgba(18, 18, 22, ${(baseGlassAlpha * 0.88).toFixed(3)})`);
-  bodyGrad.addColorStop(0.70, `rgba(14, 14, 18, ${baseGlassAlpha.toFixed(3)})`);
-  bodyGrad.addColorStop(1.0, `rgba(24, 24, 30, ${Math.min(0.76, baseGlassAlpha * 1.18).toFixed(3)})`);
-  c.fillStyle = bodyGrad;
-  c.fillRect(x - 24, y, w + 48, h);
-
-  // Subtle top-to-bottom optical sky reflection
-  const skyGrad = c.createLinearGradient(x, y, x, y + h);
-  skyGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.12)');
-  skyGrad.addColorStop(0.24, 'rgba(255, 255, 255, 0.02)');
-  skyGrad.addColorStop(0.78, 'rgba(255, 255, 255, 0.01)');
-  skyGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.07)');
-  c.fillStyle = skyGrad;
-  c.fillRect(x - 24, y, w + 48, h);
-
+  c.fillStyle = grad;
+  c.fill();
   if (accentTintStrength > 0.05 && palette) {
+    c.clip();
     const c0 = palette[0];
     const c1 = palette[1] || c0;
     const c2 = palette[2] || c1;
-    const tintGrad = c.createLinearGradient(x, y, x + w, y + h);
-    tintGrad.addColorStop(0.0, colorWithAlpha(c0, 0.24 * accentTintStrength));
-    tintGrad.addColorStop(0.5, colorWithAlpha(c1, 0.16 * accentTintStrength));
-    tintGrad.addColorStop(1.0, colorWithAlpha(c2, 0.14 * accentTintStrength));
-    c.fillStyle = tintGrad;
-    c.fillRect(x - 24, y, w + 48, h);
-  }
-
-  // Thick curved-lens inner refraction bevel (pure neutral optical glass, no rainbow)
-  c.save();
-  traceRim();
-  const bevelGrad = c.createLinearGradient(x, y, x + w * 0.35, y + h);
-  bevelGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.24)');
-  bevelGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.04)');
-  bevelGrad.addColorStop(0.75, 'rgba(255, 255, 255, 0.03)');
-  bevelGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.16)');
-  c.lineWidth = 4.0;
-  c.strokeStyle = bevelGrad;
-  c.stroke();
-  c.restore();
-
-  // Soft optical cursor specular spotlight
-  if (mouseX >= x - 60 && mouseX <= x + w + 60 && mouseY >= y - 20 && mouseY <= y + h + 40) {
-    const bloomR = Math.max(85, Math.min(200, w * 0.40));
-    const bloom = c.createRadialGradient(mouseX, mouseY, 2, mouseX, mouseY, bloomR);
-    bloom.addColorStop(0.0, 'rgba(255, 255, 255, 0.13)');
-    bloom.addColorStop(0.45, 'rgba(255, 255, 255, 0.03)');
-    bloom.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-    c.fillStyle = bloom;
+    const artGrad = c.createLinearGradient(x, y, x + w, y + h);
+    artGrad.addColorStop(0.0, colorWithAlpha(c0, 0.38 * accentTintStrength));
+    artGrad.addColorStop(0.5, colorWithAlpha(c1, 0.28 * accentTintStrength));
+    artGrad.addColorStop(1.0, colorWithAlpha(c2, 0.24 * accentTintStrength));
+    c.fillStyle = artGrad;
     c.fillRect(x - 24, y, w + 48, h);
   }
   c.restore();
 
-  // Crisp Neutral Fresnel Glass Rim (zero rainbow chromatic band)
-  c.save();
   traceRim();
-  c.lineWidth = 2.0;
-  c.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+  c.lineWidth = 1;
+  c.strokeStyle = rimColor;
   c.stroke();
-
-  traceRim();
-  const rimGrad = c.createLinearGradient(x, y, x + w * 0.52, y + h);
-  if (accentTintStrength > 0.05 && palette) {
-    const c0 = palette[0];
-    const c1 = palette[1] || c0;
-    rimGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.78)');
-    rimGrad.addColorStop(0.25, colorWithAlpha(c0, 0.45 * accentTintStrength));
-    rimGrad.addColorStop(0.75, colorWithAlpha(c1, 0.32 * accentTintStrength));
-    rimGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.52)');
-  } else {
-    rimGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.78)');
-    rimGrad.addColorStop(0.22, 'rgba(255, 255, 255, 0.24)');
-    rimGrad.addColorStop(0.72, 'rgba(255, 255, 255, 0.16)');
-    rimGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.50)');
-  }
-  c.lineWidth = 1.05;
-  c.strokeStyle = forceSemanticRim ? rimColor : rimGrad;
-  c.stroke();
-  c.restore();
 }
 
 function render() {
@@ -8120,15 +7892,15 @@ function renderTopNav(x, y, w, h = 160) {
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(apx, navIndicatorY, activePillW, navIndicatorH, Math.min(9, navIndicatorH / 2));
-      ctx.fillStyle = liquidGlassEnabled ? 'rgba(20, 22, 28, 0.78)' : 'rgba(24, 24, 30, 0.88)';
+      ctx.fillStyle = 'rgba(24, 24, 30, 0.88)';
       ctx.fill();
       const glassPillGrad = ctx.createLinearGradient(apx, navIndicatorY, apx, navIndicatorY + navIndicatorH);
-      glassPillGrad.addColorStop(0, liquidGlassEnabled ? 'rgba(255, 255, 255, 0.26)' : 'rgba(255, 255, 255, 0.20)');
-      glassPillGrad.addColorStop(1, liquidGlassEnabled ? 'rgba(255, 255, 255, 0.11)' : 'rgba(255, 255, 255, 0.10)');
+      glassPillGrad.addColorStop(0, 'rgba(255, 255, 255, 0.20)');
+      glassPillGrad.addColorStop(1, 'rgba(255, 255, 255, 0.10)');
       ctx.fillStyle = glassPillGrad;
       ctx.fill();
       ctx.lineWidth = 0.95;
-      ctx.strokeStyle = liquidGlassEnabled ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.28)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
       ctx.stroke();
       ctx.restore();
     }
@@ -8250,10 +8022,10 @@ function renderTopNav(x, y, w, h = 160) {
     if (navIndicatorX !== null && navIndicatorW !== null) {
       ctx.beginPath();
       ctx.roundRect(navIndicatorX, barY, navIndicatorW, barH, 10);
-      ctx.fillStyle = liquidGlassEnabled ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.16)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
       ctx.fill();
       ctx.lineWidth = 0.9;
-      ctx.strokeStyle = liquidGlassEnabled ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.26)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
       ctx.stroke();
     }
 
@@ -8413,8 +8185,8 @@ function renderCalendarWidget(calX, calY, calW, calH) {
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(calX, calY, calW, calH, 12);
-  ctx.fillStyle = liquidGlassEnabled ? 'rgba(255, 255, 255, 0.065)' : 'rgba(24, 24, 30, 0.65)';
-  ctx.strokeStyle = liquidGlassEnabled ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.08)';
+  ctx.fillStyle = 'rgba(24, 24, 30, 0.65)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
   ctx.lineWidth = 1;
   ctx.fill();
   ctx.stroke();
@@ -13285,7 +13057,6 @@ if (typeof module !== 'undefined' && module.exports) {
     formatClockTime,
     getTopLumpHitbox,
     computeCapsuleHideTransform,
-    getLiquidGlassTokens,
     easeOpenCloseBack,
     sanitizeAlwaysShowMetrics,
     applyHomeLayoutConfig,

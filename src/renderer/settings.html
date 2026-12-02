@@ -1214,15 +1214,6 @@
         </div>
         <div class="setting-row">
           <div class="setting-info">
-            <span class="setting-label">Liquid Glass Mode</span>
-          </div>
-          <label class="switch">
-            <input type="checkbox" id="setting-liquidGlass">
-            <span class="slider"></span>
-          </label>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
             <span class="setting-label">Lite Mode</span>
           </div>
           <label class="switch">
@@ -1872,8 +1863,6 @@
         if (opacitySlider) opacitySlider.value = curOpacityPct;
         if (opacityBadge) opacityBadge.textContent = curOpacityPct + '%';
         if (window.__dwOpacityDial) window.__dwOpacityDial.setValue(curOpacityPct);
-        const elLiquidGlass = document.getElementById('setting-liquidGlass');
-        if (elLiquidGlass) elLiquidGlass.checked = !!cfg.liquidGlass;
         const elLiteMode = document.getElementById('setting-liteMode');
         if (elLiteMode) elLiteMode.checked = !!cfg.liteMode;
         const elReducedMotion = document.getElementById('setting-reducedMotion');
@@ -2966,7 +2955,6 @@
       });
     }
     bindSettingChange('setting-albumColorGradient', 'albumColorGradient');
-    bindSettingChange('setting-liquidGlass', 'liquidGlass');
     bindSettingChange('setting-liteMode', 'liteMode');
     bindSettingChange('setting-reducedMotion', 'reducedMotion');
     bindSettingChange('setting-antigravityMonitor', 'antigravityMonitor');

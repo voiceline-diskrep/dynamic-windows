@@ -503,7 +503,6 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
         live_lyrics,
         album_grad,
         opacity,
-        liquid_glass,
         lite_mode,
         reduced_motion,
         sfx_en,
@@ -523,7 +522,6 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
             cfg.get_bool("liveLyrics", true),
             cfg.get_bool("albumColorGradient", true),
             cfg.get_f64("islandOpacity", 0.95),
-            cfg.get_bool("liquidGlass", false),
             cfg.get_bool("liteMode", false),
             cfg.get_bool("reducedMotion", false),
             cfg.get_bool("soundEffects", true),
@@ -546,9 +544,6 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
         json!({ "enabled": album_grad }),
     );
     send("island-opacity-changed", json!({ "opacity": opacity }));
-    let hwnd_init = state.overlay_hwnd.load(Ordering::SeqCst);
-    sys_win::set_window_exclude_from_capture(hwnd_init, liquid_glass);
-    send("liquid-glass-toggled", json!({ "enabled": liquid_glass }));
     {
         let cfg = state.config.lock().unwrap();
         send(
@@ -728,11 +723,6 @@ fn handle_ipc_message(
                 if let Some(op) = patch.get("islandOpacity").and_then(|v| v.as_f64()) {
                     bcast("island-opacity-changed", json!({ "opacity": op }));
                 }
-                if let Some(lg) = patch.get("liquidGlass").and_then(|v| v.as_bool()) {
-                    let hwnd = state.overlay_hwnd.load(Ordering::SeqCst);
-                    sys_win::set_window_exclude_from_capture(hwnd, lg);
-                    bcast("liquid-glass-toggled", json!({ "enabled": lg }));
-                }
                 if patch.contains_key("tabBarPosition")
                     || patch.contains_key("tabBarOrder")
                     || patch.contains_key("tabBarHidden")
@@ -843,24 +833,6 @@ fn handle_ipc_message(
                     );
                 }
                 reply(updated);
-            }
-            "capture-liquid-backdrop" => {
-                let hwnd = state.overlay_hwnd.load(Ordering::SeqCst);
-                let scale = *state.overlay_scale.lock().unwrap();
-                let x = arg0.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let y = arg0.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let w = arg0.get("w").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let h = arg0.get("h").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let p = proxy.clone();
-                thread::spawn(move || {
-                    let data_url = sys_win::capture_desktop_region_png_data_url(hwnd, x, y, w, h, scale);
-                    let _ = p.send_event(UserEvent::ResolveInvoke {
-                        target: from,
-                        id: req_id,
-                        ok: true,
-                        payload: json!({ "dataUrl": data_url }),
-                    });
-                });
             }
             "get-system-resources" => {
                 let snap = state.resources.lock().unwrap().poll(true).to_json();

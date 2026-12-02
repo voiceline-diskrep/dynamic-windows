@@ -63,7 +63,6 @@ pub fn default_config_map() -> Map<String, Value> {
         "version": APP_VERSION,
         "animationSpeed": 0.6,
         "islandOpacity": 0.95,
-        "liquidGlass": false,
         "liteMode": false,
         "reducedMotion": false,
         "displayMode": "island",
