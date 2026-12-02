@@ -926,7 +926,10 @@ window.dwSetOnboardingActive = function (active) {
 const __initState = (typeof window !== 'undefined' && window.__DW_INIT_STATE__) || {};
 let startupIntroActive = Boolean(__initState.startupIntro);
 let startupIntroElapsedMs = 0;
-let startupIntroFrameReady = false;
+let startupIntroConfigReady = !startupIntroActive;
+let startupIntroWarmupFrames = 0;
+let startupIntroLockedTargetW = 0;
+let postResizeRepaintUntil = 0;
 let startupIntroUserName = typeof __initState.userName === 'string' ? __initState.userName.trim() : '';
 if (typeof __initState.displayMode === 'string' && (__initState.displayMode === 'island' || __initState.displayMode === 'notch')) {
   displayMode = __initState.displayMode;
@@ -934,6 +937,14 @@ if (typeof __initState.displayMode === 'string' && (__initState.displayMode === 
 }
 if (startupIntroUserName && !currentUserName) {
   currentUserName = startupIntroUserName;
+}
+if (startupIntroActive && typeof window !== 'undefined' && typeof setTimeout === 'function') {
+  setTimeout(() => {
+    if (startupIntroActive && !startupIntroConfigReady) {
+      startupIntroConfigReady = true;
+      if (typeof requestFrame === 'function') requestFrame();
+    }
+  }, 350);
 }
 let mediaTabLyricsVisible = true;
 let mediaLyricsPanelAnim = 1.0;
@@ -2906,8 +2917,14 @@ function resizeCanvas() {
   canvas.width = Math.round(window.innerWidth * dpr);
   canvas.height = Math.round(window.innerHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (typeof performance !== 'undefined') {
+    postResizeRepaintUntil = Math.max(postResizeRepaintUntil, performance.now() + 300);
+  }
   if (typeof render === 'function') {
     try { render(); } catch (_) {}
+  }
+  if (typeof requestFrame === 'function' && typeof animFrameRequested === 'boolean') {
+    try { requestFrame(); } catch (_) {}
   }
 }
 window.addEventListener('resize', resizeCanvas);
@@ -4571,10 +4588,20 @@ try {
         const val = parseFloat(res.config.animationSpeed);
         if (!isNaN(val) && val >= 0.2 && val <= 5.0) animSpeedMultiplier = val;
       }
+      if (startupIntroActive) {
+        currentRestingWidth = getTargetRestingWidth();
+        displayModeMorph = displayMode === 'notch' ? 1.0 : 0.0;
+      }
+      startupIntroConfigReady = true;
       requestFrame();
     }
-  }).catch(() => {});
-} catch (e) {}
+  }).catch(() => {
+    startupIntroConfigReady = true;
+    requestFrame();
+  });
+} catch (e) {
+  startupIntroConfigReady = true;
+}
 
 ipcRenderer.on('notifications-updated', (event, list) => {
   if (Array.isArray(list)) {
@@ -4619,11 +4646,11 @@ ipcRenderer.on('permission-prompt', (event, prompt) => {
 // -------------------------------------------------------------
 // Render Loop (Adaptive Smooth Animation & Power Throttling)
 // -------------------------------------------------------------
-let lastTime = performance.now();
-let animFrameRequested = false;
-let idleFrameTimeout = null;
-let lastSentW = -1;
-let lastSentH = -1;
+var lastTime = performance.now();
+var animFrameRequested = false;
+var idleFrameTimeout = null;
+var lastSentW = -1;
+var lastSentH = -1;
 
 function computeDynamicActive(s) {
   if (!s || s.hiddenByGameMode) return false;
@@ -4650,6 +4677,7 @@ function computeDynamicActive(s) {
   if (s.isDraggingOver || s.isDraggingVolume || s.isDraggingHomeVolume || s.shelfDragCandidate) return true;
   if (s.powerPopupActive) return true;
   if (s.startupIntroActive) return true;
+  if (s.postResizeRepaintActive) return true;
 
   return false;
 }
@@ -4781,7 +4809,8 @@ function getDynamicStateSnapshot(nowMs) {
     shelfDragCandidate: Boolean(shelfDragCandidate),
     powerPopupActive: Boolean(powerPopup && powerPopup.until > now && (now - powerPopup.startedAt) < 600),
     powerPopupUntil: powerPopup ? powerPopup.until : 0,
-    startupIntroActive: Boolean(startupIntroActive)
+    startupIntroActive: Boolean(startupIntroActive),
+    postResizeRepaintActive: Boolean(postResizeRepaintUntil > now)
   };
 }
 
@@ -4827,11 +4856,13 @@ function animate(now) {
   lastTime = now;
   currentDt = dt;
   if (startupIntroActive) {
-    if (!startupIntroFrameReady) {
-      startupIntroFrameReady = true;
-    } else {
-      const stepMs = Math.max(4, Math.min(dt * 1000, 24));
-      startupIntroElapsedMs += stepMs;
+    if (startupIntroConfigReady) {
+      if (startupIntroWarmupFrames < 3) {
+        startupIntroWarmupFrames++;
+      } else {
+        const stepMs = Math.max(4, Math.min(dt * 1000, 24));
+        startupIntroElapsedMs += stepMs;
+      }
     }
   }
   if (currentView === 'resources' && animProgress > 0.05) {
@@ -5044,7 +5075,8 @@ function animate(now) {
       snap.isDraggingVolume ||
       snap.shelfDragCandidate ||
       snap.powerPopupActive ||
-      snap.startupIntroActive;
+      snap.startupIntroActive ||
+      snap.postResizeRepaintActive;
 
     if (needsNativeHighFps) {
       requestFrame();
@@ -5875,6 +5907,9 @@ function render() {
 
   if (startupIntroActive) {
     hideNotesDocOverlay();
+    if (!startupIntroConfigReady || startupIntroWarmupFrames < 3) {
+      return;
+    }
     const elapsed = startupIntroElapsedMs;
     const enterDur = 460;
     const holdEnd = 1280;
@@ -5883,12 +5918,20 @@ function render() {
     const totalDur = holdEnd + flyDur + settleDur;
 
     if (elapsed >= totalDur) {
+      const finalW = startupIntroLockedTargetW || getTargetRestingWidth();
       startupIntroActive = false;
+      currentRestingWidth = finalW;
+      displayModeMorph = displayMode === 'notch' ? 1.0 : 0.0;
+      postResizeRepaintUntil = Math.max(postResizeRepaintUntil, performance.now() + 450);
       ipcRenderer.send('set-startup-intro-fullscreen', false);
       requestFrame();
       // Fall through to render resting pill at exact same pixel coords
     } else {
-      const targetW = getTargetRestingWidth();
+      if (elapsed < holdEnd || !startupIntroLockedTargetW) {
+        startupIntroLockedTargetW = getTargetRestingWidth();
+        currentRestingWidth = startupIntroLockedTargetW;
+      }
+      const targetW = startupIntroLockedTargetW;
       const targetH = UI.COMPACT_H;
       const isNotchMode = displayMode === 'notch';
       const targetTopY = isNotchMode ? 0 : 8;
@@ -5913,6 +5956,7 @@ function render() {
       let restPreviewAlpha = 0.0;
       let topCornerRad = startRad;
       let notchEar = 0;
+      let flightProgress = 0;
 
       if (elapsed < enterDur) {
         const t = Math.max(0, Math.min(1, elapsed / enterDur));
@@ -5925,7 +5969,7 @@ function render() {
         topCornerRad = curRad;
         blobAlpha = Math.min(1, t / 0.55);
         greetAlpha = Math.max(0, Math.min(1, (t - 0.12) / 0.65));
-        greetShiftY = (1 - Math.pow(1 - t, 3)) * 0 + (1 - greetAlpha) * 6;
+        greetShiftY = (1 - greetAlpha) * 6;
       } else if (elapsed < holdEnd) {
         curW = startW;
         curH = startH;
@@ -5934,6 +5978,7 @@ function render() {
         topCornerRad = startRad;
       } else if (elapsed < holdEnd + flyDur) {
         const raw = Math.max(0, Math.min(1, (elapsed - holdEnd) / flyDur));
+        flightProgress = raw;
         // Smooth S-curve quintic ease (zero jerk at liftoff and arrival)
         const ease = raw < 0.5
           ? 16 * Math.pow(raw, 5)
@@ -5956,6 +6001,7 @@ function render() {
         greetShiftY = -raw * 8;
         restPreviewAlpha = Math.max(0, Math.min(1, (raw - 0.68) / 0.32));
       } else {
+        flightProgress = 1;
         curW = targetW;
         curH = targetH;
         curY = targetTopY;
@@ -5967,23 +6013,46 @@ function render() {
       }
 
       const curX = centerX - curW / 2;
+      const introUseBezelLump = isNotchMode && notchEar > 0.1 && curY <= 2.0;
+      const shadowBlurVal = 24 - 6 * flightProgress;
+      const shadowOffY = 8 - 2 * flightProgress;
+
       ctx.save();
       ctx.globalAlpha = blobAlpha;
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
-      ctx.shadowBlur = 24;
-      ctx.shadowOffsetY = 8;
-      if (isNotchMode && notchEar > 0.1 && curY <= 1.0) {
-        buildCapsulePath(ctx, curX, curY, curW, curH, curRad, true, notchEar);
-      } else {
-        ctx.beginPath();
-        ctx.roundRect(curX, curY, curW, curH, [topCornerRad, topCornerRad, curRad, curRad]);
-      }
-      ctx.fillStyle = '#060608';
-      ctx.fill();
-      ctx.shadowColor = 'transparent';
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)';
-      ctx.stroke();
+      drawBlurredCapsuleShadow(ctx, {
+        x: curX,
+        y: curY,
+        w: curW,
+        h: curH,
+        radius: curRad,
+        topRadius: topCornerRad,
+        bottomRadius: curRad,
+        topFillet: notchEar,
+        useBezelLump: introUseBezelLump,
+        blur: shadowBlurVal,
+        offsetY: shadowOffY,
+        color: 'rgba(0, 0, 0, 0.55)',
+        preferSprite: false
+      });
+
+      paintCapsuleSurface(ctx, {
+        x: curX,
+        y: curY,
+        w: curW,
+        h: curH,
+        radius: curRad,
+        topRadius: topCornerRad,
+        bottomRadius: curRad,
+        topFillet: notchEar,
+        useBezelLump: introUseBezelLump,
+        rimColor: 'rgba(255, 255, 255, 0.12)',
+        forceSemanticRim: false,
+        forcePureBlack: false,
+        accentTintColor: null,
+        accentTintPalette: null,
+        accentTintStrength: 0,
+        p: 0
+      });
 
       if (greetAlpha > 0.01) {
         ctx.save();

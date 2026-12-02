@@ -1834,7 +1834,7 @@ fn main() {
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top(true)
-        .with_resizable(true)
+        .with_resizable(false)
         .with_skip_taskbar(true)
         .with_undecorated_shadow(false)
         .with_visible(false)
@@ -2497,11 +2497,8 @@ fn main() {
                         island_window.set_visible(true);
                         island_window.set_always_on_top(true);
                     } else {
-                        // Position and width never changed; only trim height back to ISLAND_H so WebView2 resizes seamlessly
+                        // Position, styles, and visibility never changed; only trim height back to ISLAND_H
                         island_window.set_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H));
-                        sys_win::apply_overlay_styles(island_window.hwnd());
-                        island_window.set_visible(true);
-                        island_window.set_always_on_top(true);
                     }
                 }
                 UserEvent::TriggerOnboarding => {
