@@ -160,7 +160,6 @@ enum UserEvent {
     SetIgnoreCursor(bool),
     SetOverlayVisible(bool),
     SetOnboardingFullscreen(bool),
-    SetStartupIntroFullscreen(bool),
     TriggerOnboarding,
     Hook(HookEvent),
     FullscreenChanged(bool),
@@ -1172,10 +1171,6 @@ fn handle_ipc_message(
             let full = arg0.as_bool().unwrap_or(false);
             let _ = proxy.send_event(UserEvent::SetOnboardingFullscreen(full));
         }
-        "set-startup-intro-fullscreen" => {
-            let full = arg0.as_bool().unwrap_or(false);
-            let _ = proxy.send_event(UserEvent::SetStartupIntroFullscreen(full));
-        }
         "trigger-first-time-onboarding" => {
             let _ = proxy.send_event(UserEvent::TriggerOnboarding);
         }
@@ -1746,7 +1741,6 @@ fn main() {
     let initial_suppress_toasts = cfg_mgr.get_bool("suppressWindowsToasts", false);
     let initial_user_name = cfg_mgr.get_str("userName", "");
     let initial_display_mode = cfg_mgr.get_str("displayMode", "island");
-    let initial_onboarding_done = cfg_mgr.get_bool("onboardingCompleted", true);
     let hooks_port = cfg_mgr
         .get("hooksPort")
         .and_then(|v| v.as_u64())
@@ -1795,23 +1789,17 @@ fn main() {
     let _ = std::fs::create_dir_all(&wv2_dir);
     let mut web_ctx = WebContext::new(Some(wv2_dir));
 
-    // Always position at centered ISLAND_W strip; during startup intro, extend height to monitor height - 1
-    // so the center greeting rises straight up with zero horizontal shift or resize jump.
-    let (init_x, init_y, init_logical_h, init_scale) =
+    // Center overlay at top of primary monitor (permanent ISLAND_W x ISLAND_H)
+    let (init_x, init_y, init_scale) =
         if let Some(mon) = event_loop.primary_monitor() {
             let size = mon.size();
             let pos = mon.position();
             let scale = mon.scale_factor();
             let phys_w = (ISLAND_W * scale).round() as i32;
             let cx = pos.x + (size.width as i32 - phys_w) / 2;
-            let h_logical = if initial_onboarding_done {
-                ((size.height.saturating_sub(1)) as f64 / scale).max(ISLAND_H)
-            } else {
-                ISLAND_H
-            };
-            (cx, pos.y, h_logical, scale)
+            (cx, pos.y, scale)
         } else {
-            (440, 0, ISLAND_H, 1.0)
+            (440, 0, 1.0)
         };
     *overlay_scale.lock().unwrap() = init_scale;
 
@@ -1819,8 +1807,7 @@ fn main() {
         "gameMode": { "enabled": initial_game_mode, "isFullscreen": false },
         "dropzoneFiles": [],
         "userName": initial_user_name,
-        "displayMode": initial_display_mode,
-        "startupIntro": initial_onboarding_done
+        "displayMode": initial_display_mode
     });
     let init_state_js = format!(
         "window.__DW_INIT_STATE__ = {};",
@@ -1829,7 +1816,7 @@ fn main() {
 
     let island_window = WindowBuilder::new()
         .with_title("Dynamic Windows")
-        .with_inner_size(LogicalSize::new(ISLAND_W, init_logical_h))
+        .with_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H))
         .with_position(PhysicalPosition::new(init_x, init_y))
         .with_decorations(false)
         .with_transparent(true)
@@ -2481,24 +2468,6 @@ fn main() {
                             island_window.set_outer_position(PhysicalPosition::new(cx, pos.y));
                             sys_win::apply_overlay_styles(island_window.hwnd());
                         }
-                    }
-                }
-                UserEvent::SetStartupIntroFullscreen(full) => {
-                    if full {
-                        if let Some(mon) = island_window.primary_monitor().or_else(|| island_window.current_monitor()) {
-                            let sz = mon.size();
-                            let scale = mon.scale_factor();
-                            let h_logical = ((sz.height.saturating_sub(1)) as f64 / scale).max(ISLAND_H);
-                            island_window.set_inner_size(LogicalSize::new(ISLAND_W, h_logical));
-                        }
-                        state.ignore_mouse.store(true, Ordering::SeqCst);
-                        let _ = island_window.set_ignore_cursor_events(true);
-                        sys_win::apply_overlay_styles(island_window.hwnd());
-                        island_window.set_visible(true);
-                        island_window.set_always_on_top(true);
-                    } else {
-                        // Position, styles, and visibility never changed; only trim height back to ISLAND_H
-                        island_window.set_inner_size(LogicalSize::new(ISLAND_W, ISLAND_H));
                     }
                 }
                 UserEvent::TriggerOnboarding => {

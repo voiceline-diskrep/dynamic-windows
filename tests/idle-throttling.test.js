@@ -279,21 +279,16 @@ test('getNextIdleWakeDelayMs: schedules null in Game Mode/hidden, minute boundar
   );
 });
 
-test('CanvasEngine: computeDynamicActive stays active during startupIntroActive and postResizeRepaintActive', () => {
+test('CanvasEngine: computeDynamicActive stays active during postResizeRepaintActive', () => {
   const computeDynamicActive = extractFunction('computeDynamicActive');
-  assert.strictEqual(
-    computeDynamicActive(makeIdleState({ startupIntroActive: true })),
-    true,
-    'startupIntroActive must keep the render loop active'
-  );
   assert.strictEqual(
     computeDynamicActive(makeIdleState({ postResizeRepaintActive: true })),
     true,
     'postResizeRepaintActive must keep the render loop active across WebView2 swapchain resize'
   );
   assert.strictEqual(
-    computeDynamicActive(makeIdleState({ startupIntroActive: false, postResizeRepaintActive: false })),
+    computeDynamicActive(makeIdleState({ postResizeRepaintActive: false })),
     false,
-    'settled resting pill after intro and resize must return to idle'
+    'settled resting pill after resize must return to idle'
   );
 });

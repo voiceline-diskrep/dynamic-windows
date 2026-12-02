@@ -913,7 +913,6 @@ window.__dwOnboardingActive = false;
 window.dwSetOnboardingActive = function (active) {
   window.__dwOnboardingActive = Boolean(active);
   if (active) {
-    startupIntroActive = false;
     targetProgress = 0.0;
     animProgress = 0.0;
     hideNotesDocOverlay();
@@ -922,29 +921,14 @@ window.dwSetOnboardingActive = function (active) {
   requestFrame();
 };
 
-// Startup Center Greeting Intro ("hello <user>" -> smooth continuous rise into top Island/Notch)
 const __initState = (typeof window !== 'undefined' && window.__DW_INIT_STATE__) || {};
-let startupIntroActive = Boolean(__initState.startupIntro);
-let startupIntroElapsedMs = 0;
-let startupIntroConfigReady = !startupIntroActive;
-let startupIntroWarmupFrames = 0;
-let startupIntroLockedTargetW = 0;
 let postResizeRepaintUntil = 0;
-let startupIntroUserName = typeof __initState.userName === 'string' ? __initState.userName.trim() : '';
 if (typeof __initState.displayMode === 'string' && (__initState.displayMode === 'island' || __initState.displayMode === 'notch')) {
   displayMode = __initState.displayMode;
   displayModeMorph = displayMode === 'notch' ? 1.0 : 0.0;
 }
-if (startupIntroUserName && !currentUserName) {
-  currentUserName = startupIntroUserName;
-}
-if (startupIntroActive && typeof window !== 'undefined' && typeof setTimeout === 'function') {
-  setTimeout(() => {
-    if (startupIntroActive && !startupIntroConfigReady) {
-      startupIntroConfigReady = true;
-      if (typeof requestFrame === 'function') requestFrame();
-    }
-  }, 350);
+if (typeof __initState.userName === 'string' && __initState.userName.trim() && !currentUserName) {
+  currentUserName = __initState.userName.trim();
 }
 let mediaTabLyricsVisible = true;
 let mediaLyricsPanelAnim = 1.0;
@@ -4578,30 +4562,18 @@ try {
         }, 420);
       } else if (currentUserName) {
         activeGreeting = getNextPersonalizedGreeting(currentUserName);
-        if (!__initState.startupIntro) {
-          setTimeout(() => {
-            showPersonalizedBanner(activeGreeting, 'Personalized Dynamic Island');
-          }, 500);
-        }
+        setTimeout(() => {
+          showPersonalizedBanner(activeGreeting, 'Personalized Dynamic Island');
+        }, 500);
       }
       if (res.config.animationSpeed) {
         const val = parseFloat(res.config.animationSpeed);
         if (!isNaN(val) && val >= 0.2 && val <= 5.0) animSpeedMultiplier = val;
       }
-      if (startupIntroActive) {
-        currentRestingWidth = getTargetRestingWidth();
-        displayModeMorph = displayMode === 'notch' ? 1.0 : 0.0;
-      }
-      startupIntroConfigReady = true;
       requestFrame();
     }
-  }).catch(() => {
-    startupIntroConfigReady = true;
-    requestFrame();
-  });
-} catch (e) {
-  startupIntroConfigReady = true;
-}
+  }).catch(() => {});
+} catch (e) {}
 
 ipcRenderer.on('notifications-updated', (event, list) => {
   if (Array.isArray(list)) {
@@ -4676,7 +4648,6 @@ function computeDynamicActive(s) {
 
   if (s.isDraggingOver || s.isDraggingVolume || s.isDraggingHomeVolume || s.shelfDragCandidate) return true;
   if (s.powerPopupActive) return true;
-  if (s.startupIntroActive) return true;
   if (s.postResizeRepaintActive) return true;
 
   return false;
@@ -4809,7 +4780,6 @@ function getDynamicStateSnapshot(nowMs) {
     shelfDragCandidate: Boolean(shelfDragCandidate),
     powerPopupActive: Boolean(powerPopup && powerPopup.until > now && (now - powerPopup.startedAt) < 600),
     powerPopupUntil: powerPopup ? powerPopup.until : 0,
-    startupIntroActive: Boolean(startupIntroActive),
     postResizeRepaintActive: Boolean(postResizeRepaintUntil > now)
   };
 }
@@ -4855,16 +4825,6 @@ function animate(now) {
   const dt = rawDt > 0.06 ? (1 / 120) : Math.min(rawDt, 0.05);
   lastTime = now;
   currentDt = dt;
-  if (startupIntroActive) {
-    if (startupIntroConfigReady) {
-      if (startupIntroWarmupFrames < 3) {
-        startupIntroWarmupFrames++;
-      } else {
-        const stepMs = Math.max(4, Math.min(dt * 1000, 24));
-        startupIntroElapsedMs += stepMs;
-      }
-    }
-  }
   if (currentView === 'resources' && animProgress > 0.05) {
     stepResourceAnimations(now, dt);
   }
@@ -5075,7 +5035,6 @@ function animate(now) {
       snap.isDraggingVolume ||
       snap.shelfDragCandidate ||
       snap.powerPopupActive ||
-      snap.startupIntroActive ||
       snap.postResizeRepaintActive;
 
     if (needsNativeHighFps) {
@@ -5903,174 +5862,6 @@ function render() {
   if (window.__dwOnboardingActive) {
     hideNotesDocOverlay();
     return;
-  }
-
-  if (startupIntroActive) {
-    hideNotesDocOverlay();
-    if (!startupIntroConfigReady || startupIntroWarmupFrames < 3) {
-      return;
-    }
-    const elapsed = startupIntroElapsedMs;
-    const enterDur = 460;
-    const holdEnd = 1280;
-    const flyDur = 880;
-    const settleDur = 180;
-    const totalDur = holdEnd + flyDur + settleDur;
-
-    if (elapsed >= totalDur) {
-      const finalW = startupIntroLockedTargetW || getTargetRestingWidth();
-      startupIntroActive = false;
-      currentRestingWidth = finalW;
-      displayModeMorph = displayMode === 'notch' ? 1.0 : 0.0;
-      postResizeRepaintUntil = Math.max(postResizeRepaintUntil, performance.now() + 450);
-      ipcRenderer.send('set-startup-intro-fullscreen', false);
-      requestFrame();
-      // Fall through to render resting pill at exact same pixel coords
-    } else {
-      if (elapsed < holdEnd || !startupIntroLockedTargetW) {
-        startupIntroLockedTargetW = getTargetRestingWidth();
-        currentRestingWidth = startupIntroLockedTargetW;
-      }
-      const targetW = startupIntroLockedTargetW;
-      const targetH = UI.COMPACT_H;
-      const isNotchMode = displayMode === 'notch';
-      const targetTopY = isNotchMode ? 0 : 8;
-      const targetRad = UI.COMPACT_RADIUS;
-
-      const greetName = (currentUserName || startupIntroUserName || '').trim();
-      const greetStr = greetName ? `hello ${greetName}` : 'hello';
-      ctx.font = '600 18px "Segoe UI Variable Display", -apple-system, Inter, sans-serif';
-      const startW = Math.max(204, Math.ceil(ctx.measureText(greetStr).width) + 64);
-      const startH = 52;
-      const startRad = 26;
-      const centerX = window.innerWidth / 2;
-      const startY = Math.round((window.innerHeight - startH) / 2);
-
-      let curW = startW;
-      let curH = startH;
-      let curY = startY;
-      let curRad = startRad;
-      let blobAlpha = 1.0;
-      let greetAlpha = 1.0;
-      let greetShiftY = 0;
-      let restPreviewAlpha = 0.0;
-      let topCornerRad = startRad;
-      let notchEar = 0;
-      let flightProgress = 0;
-
-      if (elapsed < enterDur) {
-        const t = Math.max(0, Math.min(1, elapsed / enterDur));
-        const back = easeOutBack(t, 0.72);
-        const scale = 0.78 + 0.22 * back;
-        curW = startW * scale;
-        curH = startH * scale;
-        curY = Math.round(window.innerHeight / 2 - curH / 2);
-        curRad = curH / 2;
-        topCornerRad = curRad;
-        blobAlpha = Math.min(1, t / 0.55);
-        greetAlpha = Math.max(0, Math.min(1, (t - 0.12) / 0.65));
-        greetShiftY = (1 - greetAlpha) * 6;
-      } else if (elapsed < holdEnd) {
-        curW = startW;
-        curH = startH;
-        curY = startY;
-        curRad = startRad;
-        topCornerRad = startRad;
-      } else if (elapsed < holdEnd + flyDur) {
-        const raw = Math.max(0, Math.min(1, (elapsed - holdEnd) / flyDur));
-        flightProgress = raw;
-        // Smooth S-curve quintic ease (zero jerk at liftoff and arrival)
-        const ease = raw < 0.5
-          ? 16 * Math.pow(raw, 5)
-          : 1 - Math.pow(-2 * raw + 2, 5) / 2;
-        // Subtle aerodynamic stretch mid-flight
-        const flightArc = Math.sin(raw * Math.PI);
-        curY = startY + (targetTopY - startY) * ease;
-        curW = startW + (targetW - startW) * ease - flightArc * 10;
-        curH = startH + (targetH - startH) * ease + flightArc * 3;
-        curRad = startRad + (targetRad - startRad) * ease;
-        if (isNotchMode) {
-          const topT = Math.max(0, Math.min(1, (raw - 0.62) / 0.38));
-          const topEase = topT * topT * (3 - 2 * topT);
-          topCornerRad = curRad * (1 - topEase);
-          notchEar = 10 * topEase;
-        } else {
-          topCornerRad = curRad;
-        }
-        greetAlpha = Math.max(0, 1 - raw / 0.34);
-        greetShiftY = -raw * 8;
-        restPreviewAlpha = Math.max(0, Math.min(1, (raw - 0.68) / 0.32));
-      } else {
-        flightProgress = 1;
-        curW = targetW;
-        curH = targetH;
-        curY = targetTopY;
-        curRad = targetRad;
-        topCornerRad = isNotchMode ? 0 : targetRad;
-        notchEar = isNotchMode ? 10 : 0;
-        greetAlpha = 0;
-        restPreviewAlpha = 1.0;
-      }
-
-      const curX = centerX - curW / 2;
-      const introUseBezelLump = isNotchMode && notchEar > 0.1 && curY <= 2.0;
-      const shadowBlurVal = 24 - 6 * flightProgress;
-      const shadowOffY = 8 - 2 * flightProgress;
-
-      ctx.save();
-      ctx.globalAlpha = blobAlpha;
-      drawBlurredCapsuleShadow(ctx, {
-        x: curX,
-        y: curY,
-        w: curW,
-        h: curH,
-        radius: curRad,
-        topRadius: topCornerRad,
-        bottomRadius: curRad,
-        topFillet: notchEar,
-        useBezelLump: introUseBezelLump,
-        blur: shadowBlurVal,
-        offsetY: shadowOffY,
-        color: 'rgba(0, 0, 0, 0.55)',
-        preferSprite: false
-      });
-
-      paintCapsuleSurface(ctx, {
-        x: curX,
-        y: curY,
-        w: curW,
-        h: curH,
-        radius: curRad,
-        topRadius: topCornerRad,
-        bottomRadius: curRad,
-        topFillet: notchEar,
-        useBezelLump: introUseBezelLump,
-        rimColor: 'rgba(255, 255, 255, 0.12)',
-        forceSemanticRim: false,
-        forcePureBlack: false,
-        accentTintColor: null,
-        accentTintPalette: null,
-        accentTintStrength: 0,
-        p: 0
-      });
-
-      if (greetAlpha > 0.01) {
-        ctx.save();
-        ctx.globalAlpha = blobAlpha * greetAlpha;
-        ctx.font = '600 18px "Segoe UI Variable Display", -apple-system, Inter, sans-serif';
-        ctx.fillStyle = '#ffffff';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(greetStr, centerX, curY + curH / 2 + greetShiftY);
-        ctx.restore();
-      }
-
-      if (restPreviewAlpha > 0.01) {
-        renderRestingPill(curX, curY, curW, curH, blobAlpha * restPreviewAlpha);
-      }
-      ctx.restore();
-      return;
-    }
   }
 
   if (gameModeEnabled && isGameModeFullscreen && !gameModeOpenedAnyway && !pendingPrompt) {
