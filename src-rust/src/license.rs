@@ -17,10 +17,10 @@ use windows::Win32::System::Registry::{
 
 /// Default Polar.sh Customer Portal API base (override via DW_POLAR_API_BASE env var for sandbox).
 pub const DEFAULT_POLAR_API_BASE: &str = "https://api.polar.sh";
-/// Public Polar.sh Organization ID (override via DW_POLAR_ORG_ID env var or replace before release).
-pub const DEFAULT_POLAR_ORG_ID: &str = "REPLACE_WITH_POLAR_ORG_ID";
-/// Public Polar.sh Checkout URL for Dynamic Windows Pro ($7.99 one-time).
-pub const DEFAULT_POLAR_CHECKOUT_URL: &str = "https://polar.sh";
+/// Public Polar.sh Organization ID (override via DW_POLAR_ORG_ID env var).
+pub const DEFAULT_POLAR_ORG_ID: &str = "6eb1ebf3-883a-4a33-b19a-f37848f699b8";
+/// Public Polar.sh Checkout URL for Dynamic Windows Pro ($3.99 one-time).
+pub const DEFAULT_POLAR_CHECKOUT_URL: &str = "https://buy.polar.sh/polar_cl_p7BMQ7eu4USOVzomFJ8CGQ35DTfjfelDwtjVT2qBOXt";
 /// Offline grace period before requiring online re-validation (14 days in milliseconds).
 const OFFLINE_GRACE_MS: u64 = 14 * 24 * 60 * 60 * 1000;
 /// Compiled-in entropy salt bound to DPAPI sealing.
@@ -271,7 +271,7 @@ impl LicenseManager {
             "keyMasked": masked,
             "lastVerifiedAt": last_verified,
             "checkoutUrl": self.checkout_url,
-            "configured": self.org_id != DEFAULT_POLAR_ORG_ID
+            "configured": !self.org_id.trim().is_empty() && self.org_id != "REPLACE_WITH_POLAR_ORG_ID"
         })
     }
 
@@ -280,7 +280,7 @@ impl LicenseManager {
         if key.len() < 6 {
             return Err("Enter a valid license key.".to_string());
         }
-        if self.org_id == DEFAULT_POLAR_ORG_ID || self.org_id.trim().is_empty() {
+        if self.org_id.trim().is_empty() || self.org_id == "REPLACE_WITH_POLAR_ORG_ID" {
             return Err("Polar Organization ID is not configured yet.".to_string());
         }
 
@@ -363,7 +363,7 @@ impl LicenseManager {
         let Some(rec) = self.record.clone() else {
             return Ok(false);
         };
-        if self.org_id == DEFAULT_POLAR_ORG_ID || self.org_id.trim().is_empty() {
+        if self.org_id.trim().is_empty() || self.org_id == "REPLACE_WITH_POLAR_ORG_ID" {
             return Ok(self.is_pro());
         }
         let url = format!(
@@ -426,7 +426,10 @@ impl LicenseManager {
 
     pub fn deactivate(&mut self) -> Result<Value, String> {
         if let Some(rec) = self.record.clone() {
-            if self.org_id != DEFAULT_POLAR_ORG_ID && !rec.activation_id.is_empty() {
+            if !self.org_id.trim().is_empty()
+                && self.org_id != "REPLACE_WITH_POLAR_ORG_ID"
+                && !rec.activation_id.is_empty()
+            {
                 let url = format!(
                     "{}/v1/customer-portal/license-keys/deactivate",
                     self.api_base.trim_end_matches('/')

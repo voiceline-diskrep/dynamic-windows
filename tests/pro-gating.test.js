@@ -55,3 +55,16 @@ test('Rust config defaults and MCP bridge client headers match Free/Pro architec
   assert.ok(configRs.includes('"crowbrainEnabled": false'), 'Rust config must include CrowBrain settings');
   assert.ok(mcpJs.includes("'X-DW-Client-Name'") && mcpJs.includes("'X-DW-Client-Env'"), 'MCP bridge must forward client attestation headers');
 });
+
+test('v2.6.12 Pro polish, $3.99 pricing, live Polar config, and Screen OCR UI', () => {
+  const licenseRs = fs.readFileSync(path.join(ROOT, 'src-rust/src/license.rs'), 'utf8');
+  assert.ok(licenseRs.includes('6eb1ebf3-883a-4a33-b19a-f37848f699b8'), 'Live Polar Org ID must be configured');
+  assert.ok(licenseRs.includes('https://buy.polar.sh/polar_cl_p7BMQ7eu4USOVzomFJ8CGQ35DTfjfelDwtjVT2qBOXt'), 'Live Polar Checkout URL must be configured');
+  assert.ok(settingsHtml.includes('$3.99') && !settingsHtml.includes('$7.99'), 'Settings must reflect $3.99 pricing');
+  assert.ok(islandHtml.includes('$3.99') && !islandHtml.includes('$7.99'), 'Onboarding must reflect $3.99 pricing');
+  assert.ok(settingsHtml.includes('id="sidebar-pro-card"'), 'Sidebar Pro card must exist');
+  assert.ok(settingsHtml.includes('class="nav-pro-tag"'), 'Sidebar PRO nav tags must exist');
+  assert.ok(settingsHtml.includes('border-radius: 8px;'), 'Buy Pro button must use machined 8px radius');
+  assert.ok(settingsHtml.includes('id="btn-trigger-screen-ocr"'), 'Copy text from screen setting row must exist');
+  assert.ok(canvasJs.includes("ipcRenderer.on('ocr-toast'"), 'Island must listen for ocr-toast feedback');
+});

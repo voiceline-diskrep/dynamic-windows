@@ -4310,6 +4310,19 @@ ipcRenderer.on('license-status-changed', (event, data) => {
   }
 });
 
+ipcRenderer.on('ocr-toast', (event, data) => {
+  if (data && data.message) {
+    gameModeToastText = String(data.message);
+    gameModeToastUntil = performance.now() + 2400;
+    if (data.ok) {
+      soundFX.play('switch');
+    } else {
+      soundFX.play('tap');
+    }
+    requestFrame();
+  }
+});
+
 ipcRenderer.on('dynamic-lyrics-toggled', (event, data) => {
   if (data && typeof data.enabled === 'boolean') {
     if (dynamicLyricsEnabled !== data.enabled) {

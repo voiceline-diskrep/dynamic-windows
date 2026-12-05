@@ -11,6 +11,7 @@ mod hooks_server;
 mod license;
 mod media;
 mod notifications;
+mod ocr;
 mod sys_monitor;
 mod sys_win;
 mod updater;
@@ -1878,6 +1879,46 @@ fn handle_ipc_message(
             let _ = std::fs::create_dir_all(&dir);
             sys_win::shell_open(&dir.to_string_lossy());
         }
+        "trigger-screen-ocr" => {
+            let p = proxy.clone();
+            thread::spawn(move || {
+                match ocr::capture_and_extract_text() {
+                    ocr::OcrOutcome::Copied(text) => {
+                        let _ = sys_win::clipboard_write_text(&text);
+                        let _ = p.send_event(UserEvent::DispatchJs {
+                            target: WindowTarget::Island,
+                            channel: "ocr-toast".into(),
+                            payload: json!({
+                                "ok": true,
+                                "message": "Copied text from screen",
+                                "chars": text.chars().count()
+                            }),
+                        });
+                    }
+                    ocr::OcrOutcome::Empty => {
+                        let _ = p.send_event(UserEvent::DispatchJs {
+                            target: WindowTarget::Island,
+                            channel: "ocr-toast".into(),
+                            payload: json!({
+                                "ok": false,
+                                "message": "No text detected in selection"
+                            }),
+                        });
+                    }
+                    ocr::OcrOutcome::Error(err) => {
+                        let _ = p.send_event(UserEvent::DispatchJs {
+                            target: WindowTarget::Island,
+                            channel: "ocr-toast".into(),
+                            payload: json!({
+                                "ok": false,
+                                "message": err
+                            }),
+                        });
+                    }
+                    ocr::OcrOutcome::Cancelled => {}
+                }
+            });
+        }
         "open-external-url" => {
             if let Some(u) = arg0.as_str() {
                 if u.starts_with("https://") || u.starts_with("http://") {
@@ -2164,16 +2205,19 @@ fn main() {
         }
     });
 
-    // Global Hotkeys (Ctrl+Shift+G, Ctrl+Alt+T, Ctrl+Alt+H)
+    // Global Hotkeys (Ctrl+Shift+G, Ctrl+Alt+T = Copy Text OCR, Ctrl+Alt+U = Untuck, Ctrl+Alt+H = Tuck)
     let _hotkey_mgr = GlobalHotKeyManager::new().ok();
     let hk_gamemode = HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyG);
-    let hk_untuck = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyT);
+    let hk_ocr = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyT);
+    let hk_untuck = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyU);
     let hk_tuck = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyH);
     let hk_gamemode_id = hk_gamemode.id();
+    let hk_ocr_id = hk_ocr.id();
     let hk_untuck_id = hk_untuck.id();
     let hk_tuck_id = hk_tuck.id();
     if let Some(ref mgr) = _hotkey_mgr {
         let _ = mgr.register(hk_gamemode);
+        let _ = mgr.register(hk_ocr);
         let _ = mgr.register(hk_untuck);
         let _ = mgr.register(hk_tuck);
     }
@@ -2938,6 +2982,45 @@ fn main() {
                     if id == hk_gamemode_id {
                         let cur = state.game_mode_enabled.load(Ordering::SeqCst);
                         set_game_mode(&state, &proxy, !cur, "shortcut");
+                    } else if id == hk_ocr_id {
+                        let p = proxy.clone();
+                        thread::spawn(move || {
+                            match ocr::capture_and_extract_text() {
+                                ocr::OcrOutcome::Copied(text) => {
+                                    let _ = sys_win::clipboard_write_text(&text);
+                                    let _ = p.send_event(UserEvent::DispatchJs {
+                                        target: WindowTarget::Island,
+                                        channel: "ocr-toast".into(),
+                                        payload: json!({
+                                            "ok": true,
+                                            "message": "Copied text from screen",
+                                            "chars": text.chars().count()
+                                        }),
+                                    });
+                                }
+                                ocr::OcrOutcome::Empty => {
+                                    let _ = p.send_event(UserEvent::DispatchJs {
+                                        target: WindowTarget::Island,
+                                        channel: "ocr-toast".into(),
+                                        payload: json!({
+                                            "ok": false,
+                                            "message": "No text detected in selection"
+                                        }),
+                                    });
+                                }
+                                ocr::OcrOutcome::Error(err) => {
+                                    let _ = p.send_event(UserEvent::DispatchJs {
+                                        target: WindowTarget::Island,
+                                        channel: "ocr-toast".into(),
+                                        payload: json!({
+                                            "ok": false,
+                                            "message": err
+                                        }),
+                                    });
+                                }
+                                ocr::OcrOutcome::Cancelled => {}
+                            }
+                        });
                     } else if id == hk_untuck_id {
                         sys_win::apply_overlay_styles(island_window.hwnd());
                         island_window.set_visible(true);

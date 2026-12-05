@@ -1,6 +1,6 @@
 [package]
 name = "dynamic-windows"
-version = "2.6.11"
+version = "2.6.12"
 edition = "2021"
 description = "Dynamic Windows - Native Rust Apple Dynamic Island & Notch overlay"
 
@@ -23,6 +23,9 @@ windows = { version = "0.58", features = [
     "Foundation",
     "Foundation_Collections",
     "Media_Control",
+    "Media_Ocr",
+    "Graphics_Imaging",
+    "Globalization",
     "Storage_Streams",
     "UI_Notifications",
     "UI_Notifications_Management",
