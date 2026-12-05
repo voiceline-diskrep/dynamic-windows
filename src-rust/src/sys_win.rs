@@ -1701,3 +1701,33 @@ pub fn verify_loopback_client_for_free_mcp(peer_port: u16, local_port: u16) -> R
 
     Ok(())
 }
+
+pub fn get_visible_window_titles_lower() -> Vec<String> {
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 || len > 512 {
+            return BOOL(1);
+        }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let written = GetWindowTextW(hwnd, &mut buf);
+        if written > 0 {
+            let title = String::from_utf16_lossy(&buf[..written as usize])
+                .trim()
+                .to_lowercase();
+            if !title.is_empty() {
+                let out = &mut *(lparam.0 as *mut Vec<String>);
+                out.push(title);
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut titles: Vec<String> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut titles as *mut Vec<String> as isize));
+    }
+    titles
+}

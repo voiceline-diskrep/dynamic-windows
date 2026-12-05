@@ -390,6 +390,89 @@ fn clean_track_query(raw_title: &str, raw_artist: &str, duration_ms: i64) -> Tra
     }
 }
 
+fn is_browser_app_id(app_id: &str) -> bool {
+    let low = app_id.to_lowercase();
+    low.contains("chrome")
+        || low.contains("msedge")
+        || low.contains("edge")
+        || low.contains("firefox")
+        || low.contains("brave")
+        || low.contains("opera")
+        || low.contains("vivaldi")
+        || low.contains("arc")
+}
+
+pub fn is_ignored_social_video_session(
+    app_id: &str,
+    title: &str,
+    artist: &str,
+    album: &str,
+    browser_titles_lower: &[String],
+) -> bool {
+    let app = app_id.to_lowercase();
+    let t = title.trim().to_lowercase();
+    let a = artist.trim().to_lowercase();
+    let alb = album.trim().to_lowercase();
+
+    // Never block YouTube Music explicitly
+    let is_yt_music = app.contains("youtube music")
+        || app.contains("music.youtube")
+        || alb.contains("youtube music")
+        || browser_titles_lower
+            .iter()
+            .any(|wt| wt.contains("youtube music") && !t.is_empty() && wt.contains(&t));
+    if is_yt_music {
+        return false;
+    }
+
+    // 1. Direct AppUserModelId / PWA / Store app match
+    if (app.contains("youtube") && !app.contains("music"))
+        || app.contains("instagram")
+        || app.contains("tiktok")
+        || app.contains("musically")
+        || app.contains("bytedance")
+    {
+        return true;
+    }
+
+    // 2. Direct metadata hints (e.g. site name in album/artist/title)
+    if alb == "youtube"
+        || alb == "instagram"
+        || alb == "tiktok"
+        || a == "instagram"
+        || a == "tiktok"
+        || t == "instagram"
+        || t == "tiktok"
+        || t.ends_with(" - youtube")
+        || t.contains(" | tiktok")
+        || t.contains("tiktok - make your day")
+        || t.contains("instagram reel")
+    {
+        return true;
+    }
+
+    // 3. Browser session match using visible browser tab/window titles
+    if is_browser_app_id(&app) {
+        let is_social_win = |wt: &str| {
+            (wt.contains(" - youtube") && !wt.contains("youtube music"))
+                || wt.contains("instagram")
+                || wt.contains("tiktok")
+        };
+        if !t.is_empty() {
+            if browser_titles_lower
+                .iter()
+                .any(|wt| is_social_win(wt) && (wt.contains(&t) || alb.is_empty()))
+            {
+                return true;
+            }
+        } else if alb.is_empty() && browser_titles_lower.iter().any(|wt| is_social_win(wt)) {
+            return true;
+        }
+    }
+
+    false
+}
+
 pub fn app_name_from_id(id: &str) -> &'static str {
     let s = id.to_lowercase();
     if s.contains("liner") {
@@ -1185,25 +1268,54 @@ impl MediaController {
         mgr: &GlobalSystemMediaTransportControlsSessionManager,
         keep_app_id: &mut String,
     ) -> Option<GlobalSystemMediaTransportControlsSession> {
-        let mut all: Vec<GlobalSystemMediaTransportControlsSession> = Vec::new();
+        let mut raw_all: Vec<GlobalSystemMediaTransportControlsSession> = Vec::new();
         if let Ok(sessions) = mgr.GetSessions() {
             let n = sessions.Size().unwrap_or(0);
             for i in 0..n {
                 if let Ok(s) = sessions.GetAt(i) {
-                    all.push(s);
+                    raw_all.push(s);
                 }
             }
         }
+        let app_id = |s: &GlobalSystemMediaTransportControlsSession| {
+            s.SourceAppUserModelId()
+                .map(|h| h.to_string_lossy())
+                .unwrap_or_default()
+        };
+        let has_browser = raw_all.iter().any(|s| is_browser_app_id(&app_id(s)));
+        let browser_titles = if has_browser {
+            crate::sys_win::get_visible_window_titles_lower()
+        } else {
+            Vec::new()
+        };
+
+        let is_session_allowed = |s: &GlobalSystemMediaTransportControlsSession| -> bool {
+            let aid = app_id(s);
+            let (t, a, alb) = match s.TryGetMediaPropertiesAsync().ok().and_then(|op| op.get().ok()) {
+                Some(p) => (
+                    p.Title().map(|h| h.to_string_lossy()).unwrap_or_default(),
+                    p.Artist().map(|h| h.to_string_lossy()).unwrap_or_default(),
+                    p.AlbumTitle().map(|h| h.to_string_lossy()).unwrap_or_default(),
+                ),
+                None => (String::new(), String::new(), String::new()),
+            };
+            !is_ignored_social_video_session(&aid, &t, &a, &alb, &browser_titles)
+        };
+
+        let all: Vec<GlobalSystemMediaTransportControlsSession> = raw_all
+            .into_iter()
+            .filter(|s| is_session_allowed(s))
+            .collect();
+        if all.is_empty() {
+            keep_app_id.clear();
+            return None;
+        }
+
         let is_playing = |s: &GlobalSystemMediaTransportControlsSession| {
             s.GetPlaybackInfo()
                 .and_then(|pi| pi.PlaybackStatus())
                 .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
                 .unwrap_or(false)
-        };
-        let app_id = |s: &GlobalSystemMediaTransportControlsSession| {
-            s.SourceAppUserModelId()
-                .map(|h| h.to_string_lossy())
-                .unwrap_or_default()
         };
 
         let liner = all
@@ -1214,7 +1326,10 @@ impl MediaController {
             .iter()
             .find(|s| app_id(s).to_lowercase().contains("spotify"))
             .cloned();
-        let current = mgr.GetCurrentSession().ok();
+        let current = mgr
+            .GetCurrentSession()
+            .ok()
+            .filter(|s| is_session_allowed(s));
 
         let live = if liner.as_ref().map(is_playing).unwrap_or(false) {
             liner.clone()
@@ -1260,6 +1375,12 @@ impl MediaController {
             g.keep_app_id = keep;
             let was_active = g.now.active;
             g.now = TrackSnapshot::default();
+            g.cover_key.clear();
+            g.cover_url.clear();
+            g.cover_hash = 0;
+            g.current_song_key.clear();
+            g.current_lyrics.clear();
+            g.plain_lyrics.clear();
             return was_active;
         };
 
@@ -1859,5 +1980,61 @@ mod tests {
         assert_eq!(detect_image_mime(b"RIFF1234WEBP...."), "image/webp");
         assert_eq!(detect_image_mime(&[0xFF, 0xD8, 0xFF]), "image/jpeg");
         assert_eq!(detect_image_mime(&[0x89, 0x50, 0x4E, 0x47]), "image/png");
+    }
+
+    #[test]
+    fn ignores_youtube_instagram_and_tiktok_media_sessions() {
+        let win_yt = vec!["coding lofi stream - youtube - google chrome".to_string()];
+        assert!(is_ignored_social_video_session(
+            "chrome.exe",
+            "coding lofi stream",
+            "Lofi Channel",
+            "",
+            &win_yt
+        ));
+
+        let win_ig = vec!["instagram - google chrome".to_string()];
+        assert!(is_ignored_social_video_session(
+            "chrome.exe",
+            "Funny Reel",
+            "creator",
+            "",
+            &win_ig
+        ));
+
+        let win_tt = vec!["tiktok - make your day - microsoft edge".to_string()];
+        assert!(is_ignored_social_video_session(
+            "msedge.exe",
+            "Cool clip",
+            "@user",
+            "",
+            &win_tt
+        ));
+
+        // Direct PWA / Store app IDs
+        assert!(is_ignored_social_video_session(
+            "com.zhiliaoapp.musically",
+            "Some video",
+            "user",
+            "",
+            &[]
+        ));
+
+        // Spotify & YouTube Music must NOT be ignored
+        assert!(!is_ignored_social_video_session(
+            "Spotify.exe",
+            "Bohemian Rhapsody",
+            "Queen",
+            "A Night at the Opera",
+            &win_yt
+        ));
+        let win_ytm = vec!["midnight city - youtube music - google chrome".to_string()];
+        assert!(!is_ignored_social_video_session(
+            "chrome.exe",
+            "Midnight City",
+            "M83",
+            "Hurry Up, We're Dreaming",
+            &win_ytm
+        ));
     }
 }
