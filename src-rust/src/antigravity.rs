@@ -75,6 +75,7 @@ pub struct AntigravityMonitor {
     file_offsets: HashMap<String, u64>,
     last_state: ProjectState,
     pub enabled_providers: HashSet<String>,
+    pub pro_unlocked: bool,
     pub paused: bool,
 }
 
@@ -138,8 +139,6 @@ impl AntigravityMonitor {
     pub fn with_brain_dir(brain_dir: PathBuf) -> Self {
         let mut enabled_providers = HashSet::new();
         enabled_providers.insert("antigravity".to_string());
-        enabled_providers.insert("claude".to_string());
-        enabled_providers.insert("codex".to_string());
         Self {
             brain_dir,
             claude_projects_dir: PathBuf::new(),
@@ -148,12 +147,26 @@ impl AntigravityMonitor {
             file_offsets: HashMap::new(),
             last_state: ProjectState::default_idle(),
             enabled_providers,
+            pro_unlocked: false,
             paused: false,
         }
     }
 
+    pub fn set_pro_unlocked(&mut self, unlocked: bool) {
+        self.pro_unlocked = unlocked;
+        if !unlocked {
+            self.enabled_providers.retain(|p| p == "antigravity");
+            self.projects
+                .retain(|k, _| !k.starts_with("claude:") && !k.starts_with("codex:"));
+        }
+    }
+
     pub fn set_enabled_providers(&mut self, list: &[String]) {
-        self.enabled_providers = list.iter().map(|s| s.to_lowercase()).collect();
+        self.enabled_providers = list
+            .iter()
+            .map(|s| s.to_lowercase())
+            .filter(|s| self.pro_unlocked || s == "antigravity")
+            .collect();
     }
 
     pub fn has_active(&self) -> bool {
@@ -262,8 +275,16 @@ impl AntigravityMonitor {
             .unwrap_or("Agent Active")
             .to_string();
         if let Some(s) = data.get("provider").and_then(|v| v.as_str()) {
+            let low = s.to_lowercase();
+            if !self.pro_unlocked && (low.contains("claude") || low.contains("codex")) {
+                return false;
+            }
             if !s.is_empty() {
-                entry.provider = s.to_string();
+                entry.provider = if self.pro_unlocked {
+                    s.to_string()
+                } else {
+                    "Google Antigravity".to_string()
+                };
             }
         }
         if let Some(s) = data.get("project").and_then(|v| v.as_str()) {
@@ -717,10 +738,10 @@ impl AntigravityMonitor {
         }
             }
         }
-        if self.enabled_providers.contains("claude") && self.poll_claude_code() {
+        if self.pro_unlocked && self.enabled_providers.contains("claude") && self.poll_claude_code() {
             any_changed = true;
         }
-        if self.enabled_providers.contains("codex") && self.poll_codex() {
+        if self.pro_unlocked && self.enabled_providers.contains("codex") && self.poll_codex() {
             any_changed = true;
         }
         any_changed
@@ -1149,5 +1170,38 @@ mod tests {
         let xs = AntigravityMonitor::parse_codex_step(&codex, "codex:1", "Island").unwrap();
         assert_eq!(xs.provider, "Codex");
         assert_eq!(xs.status, "running");
+    }
+
+    #[test]
+    fn free_mode_blocks_claude_and_codex_providers() {
+        let mut mon = AntigravityMonitor::with_brain_dir(PathBuf::new());
+        assert!(!mon.pro_unlocked);
+        mon.set_enabled_providers(&[
+            "antigravity".to_string(),
+            "claude".to_string(),
+            "codex".to_string(),
+        ]);
+        assert!(mon.enabled_providers.contains("antigravity"));
+        assert!(!mon.enabled_providers.contains("claude"));
+        assert!(!mon.enabled_providers.contains("codex"));
+        assert!(!mon.update_from_mcp(&json!({
+            "provider": "Claude Code",
+            "status": "running",
+            "phase": "Blocked in free mode"
+        })));
+
+        mon.set_pro_unlocked(true);
+        mon.set_enabled_providers(&[
+            "antigravity".to_string(),
+            "claude".to_string(),
+            "codex".to_string(),
+        ]);
+        assert!(mon.enabled_providers.contains("claude"));
+        assert!(mon.enabled_providers.contains("codex"));
+        assert!(mon.update_from_mcp(&json!({
+            "provider": "Claude Code",
+            "status": "running",
+            "phase": "Allowed in pro mode"
+        })));
     }
 }

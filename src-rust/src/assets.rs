@@ -6,6 +6,7 @@ pub struct Asset {
 }
 
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../../src/renderer/assets/app_icon.png");
+pub const APP_ICON_PRO_PNG: &[u8] = include_bytes!("../../src/renderer/assets/app_icon_pro.png");
 pub const APP_ICON_ICO: &[u8] = include_bytes!("../../src/renderer/assets/app_icon.ico");
 
 pub fn get_asset(raw_path: &str) -> Option<Asset> {
@@ -76,6 +77,13 @@ pub fn get_asset(raw_path: &str) -> Option<Asset> {
         | "src/renderer/app_icon.png"
         | "src/renderer/assets/app_icon.png" => Some(Asset {
             bytes: APP_ICON_PNG,
+            mime: "image/png",
+        }),
+        "app_icon_pro.png"
+        | "assets/app_icon_pro.png"
+        | "src/renderer/app_icon_pro.png"
+        | "src/renderer/assets/app_icon_pro.png" => Some(Asset {
+            bytes: APP_ICON_PRO_PNG,
             mime: "image/png",
         }),
         "app_icon.ico"

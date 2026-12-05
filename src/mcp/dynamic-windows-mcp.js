@@ -7,6 +7,18 @@
 const http = require('http');
 
 const PORT = 47823;
+let mcpClientName = '';
+
+function detectHostEnvTag() {
+  const keys = Object.keys(process.env || {});
+  if (process.env.CLAUDECODE || keys.some(k => k.startsWith('CLAUDE_CODE'))) {
+    return 'claude-code';
+  }
+  if (keys.some(k => k.startsWith('CODEX_'))) {
+    return 'codex';
+  }
+  return 'antigravity';
+}
 
 const TOOLS = [
   {
@@ -101,7 +113,9 @@ function forwardToApp(endpoint, payload) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(data)
+        'Content-Length': Buffer.byteLength(data),
+        'X-DW-Client-Name': mcpClientName || 'unknown',
+        'X-DW-Client-Env': detectHostEnvTag()
       },
       timeout: 2000
     }, (res) => {
@@ -192,10 +206,13 @@ process.stdin.on('data', async (chunk) => {
 
     try {
       if (method === 'initialize') {
+        if (params && params.clientInfo && typeof params.clientInfo.name === 'string') {
+          mcpClientName = params.clientInfo.name;
+        }
         sendResponse(id, {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'dynamic-windows', version: '1.1.4' }
+          serverInfo: { name: 'dynamic-windows', version: '2.6.11' }
         });
       } else if (method === 'notifications/initialized') {
         // Notification, no reply needed

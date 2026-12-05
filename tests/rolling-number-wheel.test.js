@@ -102,3 +102,51 @@ test('RollingNumberWheel: mock context rendering tracks rolling offsets and clip
 test('RollingNumberWheel: hasActiveTumblerRoll accurately reports idle vs rolling state', () => {
   assert.strictEqual(typeof hasActiveTumblerRoll(), 'boolean');
 });
+
+test('RollingNumberWheel: bidirectional rolling moves down on increment and up on decrement', () => {
+  const wheel = new RollingNumberWheel('test_bidir');
+  const drawOps = [];
+  const mockCtx = {
+    save: () => {},
+    restore: () => {},
+    beginPath: () => {},
+    rect: () => {},
+    roundRect: () => {},
+    clip: () => {},
+    fill: () => {},
+    stroke: () => {},
+    fillRect: () => {},
+    fillText: (text, x, y) => drawOps.push({ text, x, y }),
+    measureText: (str) => ({ width: str.length * 10 }),
+    createLinearGradient: () => ({ addColorStop: () => {} })
+  };
+
+  // Start at '07'
+  wheel.render(mockCtx, '07', 100, 100, { font: '700 20px Segoe UI', align: 'center' });
+
+  // Increment 07 -> 08: outgoing '7' goes downward (y > 100), incoming '8' comes from above (y < 100)
+  drawOps.length = 0;
+  wheel.render(mockCtx, '08', 100, 100, { font: '700 20px Segoe UI', align: 'center', direction: 1 });
+  // Advance startTime slightly so rollProgress > 0
+  wheel.columns[1].startTime = performance.now() - 80;
+  drawOps.length = 0;
+  wheel.render(mockCtx, '08', 100, 100, { font: '700 20px Segoe UI', align: 'center', direction: 1 });
+  const out7 = drawOps.find(o => o.text === '7');
+  const in8 = drawOps.find(o => o.text === '8');
+  assert.ok(out7 && in8, 'Both outgoing 7 and incoming 8 should render');
+  assert.ok(out7.y > 100, `Increment outgoing should move down (y > 100), got ${out7.y}`);
+  assert.ok(in8.y < 100, `Increment incoming should enter from top (y < 100), got ${in8.y}`);
+
+  // Settle on '08' then decrement 08 -> 07: outgoing '8' goes upward (y < 100), incoming '7' enters from below (y > 100)
+  wheel.columns[1].startTime = 0;
+  wheel.columns[1].previous = '8';
+  wheel.render(mockCtx, '07', 100, 100, { font: '700 20px Segoe UI', align: 'center', direction: -1 });
+  wheel.columns[1].startTime = performance.now() - 80;
+  drawOps.length = 0;
+  wheel.render(mockCtx, '07', 100, 100, { font: '700 20px Segoe UI', align: 'center', direction: -1 });
+  const out8 = drawOps.find(o => o.text === '8');
+  const in7 = drawOps.find(o => o.text === '7');
+  assert.ok(out8 && in7, 'Both outgoing 8 and incoming 7 should render');
+  assert.ok(out8.y < 100, `Decrement outgoing should move up (y < 100), got ${out8.y}`);
+  assert.ok(in7.y > 100, `Decrement incoming should enter from bottom (y > 100), got ${in7.y}`);
+});

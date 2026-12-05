@@ -1068,6 +1068,162 @@
       transform: translateY(-2px);
       box-shadow: var(--lift-ctrl-hover);
     }
+    .pro-topbar-wrap {
+      position: sticky;
+      top: 0;
+      height: 0;
+      display: flex;
+      justify-content: flex-end;
+      align-items: flex-start;
+      z-index: 45;
+      pointer-events: none;
+    }
+    .btn-get-pro {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #fde68a;
+      background: linear-gradient(180deg, rgba(245, 158, 11, 0.24) 0%, rgba(180, 83, 9, 0.20) 100%);
+      border: 1px solid rgba(245, 158, 11, 0.55);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38);
+      cursor: pointer;
+      transition: transform 120ms ease, background 150ms ease, border-color 150ms ease;
+    }
+    .btn-get-pro:hover {
+      background: linear-gradient(180deg, rgba(245, 158, 11, 0.34) 0%, rgba(180, 83, 9, 0.28) 100%);
+      border-color: rgba(253, 230, 138, 0.78);
+      transform: translateY(-1px);
+    }
+    .btn-get-pro.is-pro {
+      color: #fef3c7;
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.38);
+    }
+    .pro-lock-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .pro-lock-pill:hover {
+      background: rgba(245, 158, 11, 0.28);
+    }
+    .free-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      color: #93c5fd;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      margin-left: 6px;
+    }
+    .pro-locked-overlay {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: rgba(245, 158, 11, 0.08);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.22);
+      font-size: 12px;
+      color: #e4e4e7;
+    }
+    .card.is-pro-locked .pro-lockable-body {
+      opacity: 0.46;
+      pointer-events: none;
+      user-select: none;
+    }
+    #pro-modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.64);
+      backdrop-filter: blur(8px);
+      z-index: 900;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    #pro-modal-backdrop.open {
+      display: flex;
+    }
+    #pro-modal {
+      width: 100%;
+      max-width: 470px;
+      background: #18181c;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+      color: #f4f4f5;
+    }
+    .pro-modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .pro-feature-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 12px 0 18px 0;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12.5px;
+      color: #d4d4d8;
+    }
+    .pro-feature-list li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pro-feature-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #fbbf24;
+      flex-shrink: 0;
+    }
+    .pro-key-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .pro-key-row input {
+      flex: 1;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px;
+      padding: 8px 11px;
+      color: #ffffff;
+      font-size: 12.5px;
+      font-family: ui-monospace, Consolas, monospace;
+      outline: none;
+    }
+    .pro-key-row input:focus {
+      border-color: rgba(245, 158, 11, 0.65);
+    }
   </style>
 </head>
 <body>
@@ -1081,7 +1237,7 @@
           <circle cx="8" cy="12" r="2.2" fill="#ffffff"></circle>
         </svg>
       </div>
-      <div class="brand-title">Dynamic Windows</div>
+      <div class="brand-title" id="sidebar-brand-title">Dynamic Windows</div>
     </div>
 
     <div class="nav-list" id="sidebar-nav-list">
@@ -1159,6 +1315,9 @@
 
   <!-- Content Area -->
   <div class="content-area">
+    <div class="pro-topbar-wrap">
+      <button type="button" class="btn-get-pro" id="btn-topbar-get-pro">Get Pro</button>
+    </div>
 
     <!-- 1. General Page -->
     <div class="page active" id="page-general">
@@ -1293,8 +1452,13 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" id="home-layout-card">
         <div class="card-header">Home Layout &amp; Presets</div>
+        <div class="pro-locked-overlay" id="home-layout-pro-banner" style="display: none;">
+          <span>Home widget customization requires Dynamic Windows Pro. Free stays on the default layout.</span>
+          <button type="button" class="pro-lock-pill" data-open-pro="true">PRO · Unlock</button>
+        </div>
+        <div class="pro-lockable-body">
         <div class="setting-row" style="flex-direction: column; align-items: stretch; gap: 12px;">
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <div class="setting-info" style="max-width: 100%;">
@@ -1333,6 +1497,7 @@
             <input type="text" id="home-new-preset-name" placeholder="Save current layout as preset..." style="flex: 1;">
             <button class="btn btn-primary" id="btn-save-home-preset" type="button">Save Preset</button>
           </div>
+        </div>
         </div>
       </div>
 
@@ -1559,14 +1724,18 @@
 
       <div class="card">
         <div class="card-header">Dynamic Island Display</div>
-        <div class="setting-row">
+        <div class="setting-row" id="row-dynamicLyrics">
           <div class="setting-info">
             <span class="setting-label">Dynamic Word-by-Word Lyrics</span>
+            <span class="setting-desc" id="desc-dynamicLyrics">Line-by-line live lyrics are free. Word-by-word sync requires Pro.</span>
           </div>
-          <label class="switch">
-            <input type="checkbox" id="setting-dynamicLyrics">
-            <span class="slider"></span>
-          </label>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button type="button" class="pro-lock-pill" id="lock-dynamicLyrics" data-open-pro="true" style="display: none;">PRO</button>
+            <label class="switch">
+              <input type="checkbox" id="setting-dynamicLyrics">
+              <span class="slider"></span>
+            </label>
+          </div>
         </div>
         <div class="setting-row">
           <div class="setting-info">
@@ -1626,6 +1795,46 @@
       <h1 class="page-title" style="margin-bottom: 18px;">AI Integration</h1>
 
       <div class="card">
+        <div class="card-header">AI Providers</div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">Antigravity <span class="free-pill">FREE</span></span>
+            <span class="setting-desc">MCP bridge and local brain transcript monitoring</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setting-ai-antigravity" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row" id="row-ai-claude">
+          <div class="setting-info">
+            <span class="setting-label">Claude Code</span>
+            <span class="setting-desc">Track Claude Code CLI sessions, hooks, and permission prompts</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button type="button" class="pro-lock-pill" id="lock-ai-claude" data-open-pro="true">PRO · Locked</button>
+            <label class="switch" id="switch-wrap-ai-claude" style="display: none;">
+              <input type="checkbox" id="setting-ai-claude">
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+        <div class="setting-row" id="row-ai-codex">
+          <div class="setting-info">
+            <span class="setting-label">ChatGPT Codex</span>
+            <span class="setting-desc">Track Codex CLI sessions, reasoning steps, and shell runs</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button type="button" class="pro-lock-pill" id="lock-ai-codex" data-open-pro="true">PRO · Locked</button>
+            <label class="switch" id="switch-wrap-ai-codex" style="display: none;">
+              <input type="checkbox" id="setting-ai-codex">
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="card-header">Session Monitoring</div>
         <div class="setting-row">
           <div class="setting-info">
@@ -1645,6 +1854,52 @@
             <input type="checkbox" id="setting-autoFocusAntigravity">
             <span class="slider"></span>
           </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">CrowBrain Local Context</div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">Connect CrowBrain Locally</span>
+            <span class="setting-desc">Store AI session context snapshots in your local CrowBrain vault</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="badge" id="crowbrain-status-badge">Offline</span>
+            <label class="switch">
+              <input type="checkbox" id="setting-crowbrainEnabled">
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">Auto-Save Completed Sessions</span>
+            <span class="setting-desc">Write a Markdown context backup whenever an AI task completes</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setting-crowbrainAutoSave">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">Local Vault Path</span>
+            <span class="setting-desc">Leave blank for default %USERPROFILE%\Documents\CrowBrainVault</span>
+          </div>
+          <input type="text" class="input-text" id="setting-crowbrainVaultPath" placeholder="Default CrowBrainVault" style="width: 220px;">
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">CrowBrain Server URL</span>
+          </div>
+          <input type="text" class="input-text" id="setting-crowbrainServerUrl" value="http://127.0.0.1:3345/sse" style="width: 220px;">
+        </div>
+        <div class="setting-row" style="justify-content: flex-end; gap: 8px;">
+          <span id="crowbrain-action-msg" style="font-size: 11.5px; color: #a1a1aa; margin-right: auto;"></span>
+          <button type="button" class="btn" id="btn-crowbrain-test">Test Connection</button>
+          <button type="button" class="btn" id="btn-crowbrain-save">Save Snapshot</button>
+          <button type="button" class="btn" id="btn-crowbrain-open">Open Vault</button>
         </div>
       </div>
 
@@ -1701,17 +1956,14 @@
       <h1 class="page-title" style="margin-bottom: 18px;">About</h1>
 
       <div class="card" style="padding: 28px 24px; text-align: center;">
-        <div style="width: 64px; height: 64px; margin: 0 auto 14px auto; display: flex; align-items: center; justify-content: center; background: linear-gradient(180deg, #2d2d32 0%, #1c1c20 100%); border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: var(--lift-ctrl);">
-          <img src="assets/app_icon.png" alt="Dynamic Windows" style="width: 44px; height: 44px; border-radius: 7px; display: block;">
+        <div style="width: 64px; height: 64px; margin: 0 auto 14px auto; display: flex; align-items: center; justify-content: center; background: linear-gradient(180deg, #2d2d32 0%, #1c1c20 100%); border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: var(--lift-ctrl);">
+          <img id="about-app-icon" src="assets/app_icon.png" alt="Dynamic Windows" style="width: 52px; height: 52px; border-radius: 10px; display: block;">
         </div>
-        <h2 style="font-size: 18px; font-weight: 600; color: #ffffff;">Dynamic Windows</h2>
-        <p id="about-version-text" style="font-size: 12.5px; color: #a1a1aa; margin: 6px 0 14px 0;">Version 2.1.0 &bull; Native Rust &bull; WebView2</p>
+        <h2 id="about-app-title" style="font-size: 18px; font-weight: 600; color: #ffffff;">Dynamic Windows</h2>
+        <p id="about-version-text" style="font-size: 12.5px; color: #a1a1aa; margin: 6px 0 20px 0;">Version 2.6.11</p>
 
-        <p style="font-size: 13px; color: #94a3b8; max-width: 420px; margin: 0 auto 22px auto; line-height: 1.5;">
-          Dynamic Island for Windows by Antigravity
-        </p>
-
-        <div style="display: flex; justify-content: center; gap: 10px;">
+        <div style="display: flex; justify-content: center; flex-wrap: wrap; gap: 10px;">
+          <button class="btn-get-pro" id="btn-about-go-pro" type="button">Go Pro</button>
           <button class="btn" id="btn-open-repo">GitHub Repository</button>
           <button class="btn" id="btn-view-releases">Release History</button>
         </div>
@@ -1736,6 +1988,43 @@
       </div>
     </div>
 
+  </div>
+
+  <!-- Dynamic Windows Pro Upgrade & License Modal -->
+  <div id="pro-modal-backdrop">
+    <div id="pro-modal">
+      <div class="pro-modal-head">
+        <div>
+          <div style="font-size: 16px; font-weight: 700; color: #fde68a;" id="pro-modal-title">Dynamic Windows Pro</div>
+          <div style="font-size: 12px; color: #a1a1aa; margin-top: 2px;" id="pro-modal-sub">One-time $7.99 license — keep using Free anytime.</div>
+        </div>
+        <button type="button" class="btn" id="btn-pro-modal-close" style="padding: 4px 10px;">Close</button>
+      </div>
+      <ul class="pro-feature-list">
+        <li><span class="pro-feature-dot"></span><span>Claude Code &amp; ChatGPT Codex AI monitoring and hooks (Antigravity stays Free)</span></li>
+        <li><span class="pro-feature-dot"></span><span>Home Widget Layout Editor &amp; custom presets</span></li>
+        <li><span class="pro-feature-dot"></span><span>Permanent Keep / Pin storage on the Drop Shelf</span></li>
+        <li><span class="pro-feature-dot"></span><span>Dynamic Word-by-Word synced lyrics (line lyrics stay Free)</span></li>
+      </ul>
+      <div id="pro-modal-free-actions">
+        <button type="button" class="btn-get-pro" id="btn-pro-checkout" style="width: 100%; justify-content: center; padding: 10px 14px; font-size: 13px;">Get Dynamic Windows Pro ($7.99 One-Time)</button>
+        <div style="font-size: 11.5px; color: #a1a1aa; margin-top: 14px;">Already purchased? Enter your Polar license key:</div>
+        <div class="pro-key-row">
+          <input type="text" id="pro-license-key-input" placeholder="DW-XXXX-XXXX-XXXX" autocomplete="off">
+          <button type="button" class="btn btn-primary" id="btn-pro-activate">Activate</button>
+        </div>
+      </div>
+      <div id="pro-modal-active-actions" style="display: none;">
+        <div style="padding: 10px 12px; border-radius: 10px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.32); font-size: 12.5px; color: #6ee7b7; display: flex; justify-content: space-between; align-items: center;">
+          <span>Pro License Active</span>
+          <span id="pro-modal-masked-key" style="font-family: ui-monospace, Consolas, monospace; color: #d1fae5;"></span>
+        </div>
+        <div style="display: flex; justify-content: flex-end; margin-top: 12px;">
+          <button type="button" class="btn" id="btn-pro-deactivate" style="color: #fca5a5;">Deactivate This PC</button>
+        </div>
+      </div>
+      <div id="pro-modal-feedback" style="font-size: 12px; margin-top: 10px; min-height: 16px; color: #a1a1aa;"></div>
+    </div>
   </div>
 
   <script src="rust-bridge.js"></script>
@@ -1887,7 +2176,7 @@
         const elSeconds = document.getElementById('setting-showSeconds');
         if (elSeconds) elSeconds.checked = !!cfg.showSeconds;
         const elLyrics = document.getElementById('setting-dynamicLyrics');
-        if (elLyrics) elLyrics.checked = cfg.dynamicLyrics !== false;
+        if (elLyrics) elLyrics.checked = Boolean(data.license && data.license.isPro && cfg.dynamicLyrics);
         const elLiveLyrics = document.getElementById('setting-liveLyrics');
         if (elLiveLyrics) elLiveLyrics.checked = cfg.liveLyrics !== false;
         const elSongPopup = document.getElementById('setting-songAnnouncementPopup');
@@ -1922,13 +2211,35 @@
         renderTabBarConfigUI(cfg);
         initAlwaysShowAndHomeLayoutUI(cfg);
 
-        // Antigravity
+        // Antigravity & AI Providers
         const elAntigravity = document.getElementById('setting-antigravityMonitor');
         if (elAntigravity) elAntigravity.checked = !!cfg.antigravityMonitor;
         const elAutoFocus = document.getElementById('setting-autoFocusAntigravity');
         if (elAutoFocus) elAutoFocus.checked = !!cfg.autoFocusAntigravity;
         const elHooksPort = document.getElementById('setting-hooksPort');
         if (elHooksPort) elHooksPort.value = cfg.hooksPort || 47823;
+
+        const providers = Array.isArray(cfg.aiProviders) ? cfg.aiProviders.map(s => String(s).toLowerCase()) : ['antigravity'];
+        const elAiAg = document.getElementById('setting-ai-antigravity');
+        const elAiClaude = document.getElementById('setting-ai-claude');
+        const elAiCodex = document.getElementById('setting-ai-codex');
+        if (elAiAg) elAiAg.checked = providers.includes('antigravity');
+        if (elAiClaude) elAiClaude.checked = providers.includes('claude');
+        if (elAiCodex) elAiCodex.checked = providers.includes('codex');
+
+        // CrowBrain Local Context
+        const elCbEn = document.getElementById('setting-crowbrainEnabled');
+        const elCbAuto = document.getElementById('setting-crowbrainAutoSave');
+        const elCbVault = document.getElementById('setting-crowbrainVaultPath');
+        const elCbUrl = document.getElementById('setting-crowbrainServerUrl');
+        if (elCbEn) elCbEn.checked = !!cfg.crowbrainEnabled;
+        if (elCbAuto) elCbAuto.checked = cfg.crowbrainAutoSave !== false;
+        if (elCbVault) elCbVault.value = cfg.crowbrainVaultPath || '';
+        if (elCbUrl) elCbUrl.value = cfg.crowbrainServerUrl || 'http://127.0.0.1:3345/sse';
+        if (data.crowbrain) updateCrowBrainBadge(data.crowbrain);
+
+        // Apply Pro/Free license UI state
+        applyLicenseUI(data.license || { isPro: false, status: 'free' });
 
         // DropZone
         if (data.dropZonePath && document.getElementById('dropzone-path-text')) {
@@ -1939,11 +2250,11 @@
         }
 
         // Updates
-        const currentVer = data.version || '1.4.35';
+        const currentVer = data.version || '2.6.11';
         const curBadge = document.getElementById('current-version-badge');
         if (curBadge) curBadge.textContent = `v${currentVer}`;
         const aboutVer = document.getElementById('about-version-text');
-        if (aboutVer) aboutVer.textContent = `Version ${currentVer} • Native Rust • WebView2`;
+        if (aboutVer) aboutVer.textContent = `Version ${currentVer}`;
         const autoCheck = document.getElementById('setting-autoCheckUpdates');
         if (autoCheck) autoCheck.checked = !!cfg.autoCheckUpdates;
         const gradToggle = document.getElementById('setting-albumColorGradient');
@@ -2961,6 +3272,193 @@
     bindSettingChange('setting-autoFocusAntigravity', 'autoFocusAntigravity');
     bindSettingChange('setting-hooksPort', 'hooksPort', true);
     bindSettingChange('setting-autoCheckUpdates', 'autoCheckUpdates');
+
+    // =========================================================================
+    // Dynamic Windows Pro License & CrowBrain Local Context Controls
+    // =========================================================================
+    let currentLicenseState = { isPro: false, status: 'free', keyMasked: '' };
+
+    function openProModal() {
+      const backdrop = document.getElementById('pro-modal-backdrop');
+      const fb = document.getElementById('pro-modal-feedback');
+      if (fb) fb.textContent = '';
+      if (backdrop) backdrop.classList.add('open');
+    }
+
+    function closeProModal() {
+      const backdrop = document.getElementById('pro-modal-backdrop');
+      if (backdrop) backdrop.classList.remove('open');
+    }
+
+    function applyLicenseUI(lic) {
+      currentLicenseState = { ...currentLicenseState, ...(lic || {}), isPro: Boolean(lic && lic.isPro) };
+      const isPro = currentLicenseState.isPro;
+
+      const topBtn = document.getElementById('btn-topbar-get-pro');
+      if (topBtn) {
+        topBtn.textContent = isPro ? 'Pro Active' : 'Get Pro';
+        topBtn.classList.toggle('is-pro', isPro);
+      }
+      const aboutBtn = document.getElementById('btn-about-go-pro');
+      if (aboutBtn) {
+        aboutBtn.textContent = isPro ? 'Manage Pro' : 'Go Pro';
+        aboutBtn.classList.toggle('is-pro', isPro);
+      }
+      const aboutTitle = document.getElementById('about-app-title');
+      if (aboutTitle) aboutTitle.textContent = isPro ? 'Dynamic Windows Pro' : 'Dynamic Windows';
+      const brandTitle = document.getElementById('sidebar-brand-title');
+      if (brandTitle) brandTitle.textContent = isPro ? 'Dynamic Windows Pro' : 'Dynamic Windows';
+      const aboutIcon = document.getElementById('about-app-icon');
+      if (aboutIcon) aboutIcon.src = isPro ? 'assets/app_icon_pro.png' : 'assets/app_icon.png';
+
+      // Home Layout & Presets lock
+      const homeCard = document.getElementById('home-layout-card');
+      const homeBanner = document.getElementById('home-layout-pro-banner');
+      if (homeCard) homeCard.classList.toggle('is-pro-locked', !isPro);
+      if (homeBanner) homeBanner.style.display = isPro ? 'none' : 'flex';
+
+      // Word-by-word lyrics lock
+      const dynEl = document.getElementById('setting-dynamicLyrics');
+      const dynLock = document.getElementById('lock-dynamicLyrics');
+      if (dynEl) {
+        dynEl.disabled = !isPro;
+        if (!isPro) dynEl.checked = false;
+      }
+      if (dynLock) dynLock.style.display = isPro ? 'none' : 'inline-flex';
+
+      // AI Providers: Antigravity always unlocked; Claude Code & Codex locked when Free
+      const lockClaude = document.getElementById('lock-ai-claude');
+      const swClaude = document.getElementById('switch-wrap-ai-claude');
+      const lockCodex = document.getElementById('lock-ai-codex');
+      const swCodex = document.getElementById('switch-wrap-ai-codex');
+      if (lockClaude) lockClaude.style.display = isPro ? 'none' : 'inline-flex';
+      if (swClaude) swClaude.style.display = isPro ? 'inline-block' : 'none';
+      if (lockCodex) lockCodex.style.display = isPro ? 'none' : 'inline-flex';
+      if (swCodex) swCodex.style.display = isPro ? 'inline-block' : 'none';
+
+      // Modal body
+      const freeAct = document.getElementById('pro-modal-free-actions');
+      const activeAct = document.getElementById('pro-modal-active-actions');
+      const maskedEl = document.getElementById('pro-modal-masked-key');
+      if (freeAct) freeAct.style.display = isPro ? 'none' : 'block';
+      if (activeAct) activeAct.style.display = isPro ? 'block' : 'none';
+      if (maskedEl) maskedEl.textContent = currentLicenseState.keyMasked || '';
+    }
+
+    function updateCrowBrainBadge(st) {
+      const badge = document.getElementById('crowbrain-status-badge');
+      if (!badge || !st) return;
+      if (st.status === 'connected') {
+        badge.textContent = `Connected (${st.backupCount || 0} backups)`;
+        badge.style.color = '#6ee7b7';
+      } else if (st.status === 'vault_ready') {
+        badge.textContent = `Vault Ready (${st.backupCount || 0} backups)`;
+        badge.style.color = '#93c5fd';
+      } else {
+        badge.textContent = 'Offline';
+        badge.style.color = '#a1a1aa';
+      }
+    }
+
+    function saveAiProvidersFromUI() {
+      const next = [];
+      if (document.getElementById('setting-ai-antigravity')?.checked) next.push('antigravity');
+      if (currentLicenseState.isPro && document.getElementById('setting-ai-claude')?.checked) next.push('claude');
+      if (currentLicenseState.isPro && document.getElementById('setting-ai-codex')?.checked) next.push('codex');
+      ipcRenderer.invoke('save-app-settings', { aiProviders: next });
+    }
+
+    document.getElementById('setting-ai-antigravity')?.addEventListener('change', saveAiProvidersFromUI);
+    document.getElementById('setting-ai-claude')?.addEventListener('change', saveAiProvidersFromUI);
+    document.getElementById('setting-ai-codex')?.addEventListener('change', saveAiProvidersFromUI);
+
+    document.getElementById('btn-topbar-get-pro')?.addEventListener('click', openProModal);
+    document.getElementById('btn-about-go-pro')?.addEventListener('click', openProModal);
+    document.getElementById('btn-pro-modal-close')?.addEventListener('click', closeProModal);
+    document.getElementById('pro-modal-backdrop')?.addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'pro-modal-backdrop') closeProModal();
+    });
+    document.querySelectorAll('[data-open-pro="true"]').forEach(el => {
+      el.addEventListener('click', openProModal);
+    });
+    document.getElementById('row-dynamicLyrics')?.addEventListener('click', (e) => {
+      if (!currentLicenseState.isPro) {
+        e.preventDefault();
+        openProModal();
+      }
+    });
+
+    document.getElementById('btn-pro-checkout')?.addEventListener('click', () => {
+      ipcRenderer.send('license-open-checkout');
+    });
+
+    document.getElementById('btn-pro-activate')?.addEventListener('click', async () => {
+      const inp = document.getElementById('pro-license-key-input');
+      const fb = document.getElementById('pro-modal-feedback');
+      const btn = document.getElementById('btn-pro-activate');
+      const key = (inp && inp.value || '').trim();
+      if (!key) {
+        if (fb) { fb.style.color = '#fca5a5'; fb.textContent = 'Enter a license key first.'; }
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = 'Activating...'; }
+      if (fb) { fb.style.color = '#93c5fd'; fb.textContent = 'Contacting Polar...'; }
+      const res = await ipcRenderer.invoke('license-activate', { key });
+      if (btn) { btn.disabled = false; btn.textContent = 'Activate'; }
+      if (res && res.ok && res.license) {
+        applyLicenseUI(res.license);
+        if (inp) inp.value = '';
+        if (fb) { fb.style.color = '#6ee7b7'; fb.textContent = 'Dynamic Windows Pro activated.'; }
+      } else {
+        if (fb) { fb.style.color = '#fca5a5'; fb.textContent = (res && res.error) || 'Activation failed.'; }
+      }
+    });
+
+    document.getElementById('btn-pro-deactivate')?.addEventListener('click', async () => {
+      const fb = document.getElementById('pro-modal-feedback');
+      const res = await ipcRenderer.invoke('license-deactivate');
+      if (res && res.ok && res.license) {
+        applyLicenseUI(res.license);
+        if (fb) { fb.style.color = '#a1a1aa'; fb.textContent = 'License deactivated on this PC.'; }
+      }
+    });
+
+    ipcRenderer.on('license-status-changed', (event, st) => {
+      applyLicenseUI(st);
+    });
+
+    // CrowBrain bindings
+    bindSettingChange('setting-crowbrainEnabled', 'crowbrainEnabled');
+    bindSettingChange('setting-crowbrainAutoSave', 'crowbrainAutoSave');
+    document.getElementById('setting-crowbrainVaultPath')?.addEventListener('change', (e) => {
+      ipcRenderer.invoke('save-app-settings', { crowbrainVaultPath: e.target.value.trim() });
+    });
+    document.getElementById('setting-crowbrainServerUrl')?.addEventListener('change', (e) => {
+      ipcRenderer.invoke('save-app-settings', { crowbrainServerUrl: e.target.value.trim() });
+    });
+    document.getElementById('btn-crowbrain-test')?.addEventListener('click', async () => {
+      const msg = document.getElementById('crowbrain-action-msg');
+      const vaultPath = document.getElementById('setting-crowbrainVaultPath')?.value.trim() || '';
+      const serverUrl = document.getElementById('setting-crowbrainServerUrl')?.value.trim() || 'http://127.0.0.1:3345/sse';
+      const st = await ipcRenderer.invoke('crowbrain-test', { vaultPath, serverUrl });
+      updateCrowBrainBadge(st);
+      if (msg) msg.textContent = st.vaultExists ? `Vault: ${st.vaultPath}` : 'Vault folder will be created on first save.';
+    });
+    document.getElementById('btn-crowbrain-save')?.addEventListener('click', async () => {
+      const msg = document.getElementById('crowbrain-action-msg');
+      const vaultPath = document.getElementById('setting-crowbrainVaultPath')?.value.trim() || '';
+      const res = await ipcRenderer.invoke('crowbrain-save-context', { vaultPath });
+      if (res && res.saved) {
+        if (msg) msg.textContent = `Saved ${res.fileName}`;
+        const st = await ipcRenderer.invoke('crowbrain-status', { vaultPath });
+        updateCrowBrainBadge(st);
+      } else if (msg) {
+        msg.textContent = (res && res.error) || 'Could not save snapshot.';
+      }
+    });
+    document.getElementById('btn-crowbrain-open')?.addEventListener('click', () => {
+      ipcRenderer.send('crowbrain-open-vault');
+    });
 
     // Buttons
     document.getElementById('btn-open-dropzone')?.addEventListener('click', () => {

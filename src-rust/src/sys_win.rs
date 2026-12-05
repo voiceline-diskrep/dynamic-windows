@@ -1580,3 +1580,124 @@ pub fn capture_desktop_region_png_data_url(
         Some(format!("data:image/png;base64,{}", b64))
     }
 }
+
+// -----------------------------------------------------------------------------
+// Loopback TCP Client Verification for Free-Tier Antigravity-Only MCP Guard
+// -----------------------------------------------------------------------------
+
+pub fn verify_loopback_client_for_free_mcp(peer_port: u16, local_port: u16) -> Result<(), &'static str> {
+    use std::collections::HashMap;
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
+    };
+
+    // 1. Snapshot all running processes (pid -> (parent_pid, exe_lower))
+    let mut proc_map: HashMap<u32, (u32, String)> = HashMap::new();
+    let mut antigravity_running = false;
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W::default();
+            pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    let end = pe
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(pe.szExeFile.len());
+                    let name = String::from_utf16_lossy(&pe.szExeFile[..end]).to_lowercase();
+                    if name.contains("antigravity") || name.contains("language_server_windows") {
+                        antigravity_running = true;
+                    }
+                    proc_map.insert(pe.th32ProcessID, (pe.th32ParentProcessID, name));
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+
+    // 2. Resolve owning PID for the exact loopback client ephemeral port via GetExtendedTcpTable
+    let mut owner_pid: Option<u32> = None;
+    if peer_port > 0 {
+        unsafe {
+            let mut size: u32 = 0;
+            let _ = GetExtendedTcpTable(
+                None,
+                &mut size,
+                false,
+                2, // AF_INET
+                TCP_TABLE_OWNER_PID_ALL,
+                0,
+            );
+            if size > 0 {
+                let mut buf = vec![0u8; (size as usize) + 1024];
+                let mut sz = buf.len() as u32;
+                if GetExtendedTcpTable(
+                    Some(buf.as_mut_ptr() as *mut _),
+                    &mut sz,
+                    false,
+                    2,
+                    TCP_TABLE_OWNER_PID_ALL,
+                    0,
+                ) == 0
+                {
+                    let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
+                    let count = table.dwNumEntries as usize;
+                    let rows = std::slice::from_raw_parts(
+                        table.table.as_ptr() as *const MIB_TCPROW_OWNER_PID,
+                        count,
+                    );
+                    let want_peer = peer_port.to_be() as u32;
+                    let want_local = local_port.to_be() as u32;
+                    for row in rows {
+                        let lp = row.dwLocalPort & 0xFFFF;
+                        let rp = row.dwRemotePort & 0xFFFF;
+                        // Client side of loopback socket has localPort == peer_port, remotePort == local_port
+                        if lp == want_peer && rp == want_local {
+                            owner_pid = Some(row.dwOwningPid);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Walk ancestor PID chain to block Claude Code / Codex / external hook scripts
+    if let Some(mut cur_pid) = owner_pid {
+        let mut saw_antigravity_ancestor = false;
+        let mut saw_external_cli = false;
+        for _ in 0..16 {
+            let Some((ppid, name)) = proc_map.get(&cur_pid) else {
+                break;
+            };
+            if name.contains("claude") || name.contains("codex") {
+                return Err("Dynamic Windows Pro is required for Claude Code and Codex MCP.");
+            }
+            if name.contains("antigravity") || name.contains("language_server") {
+                saw_antigravity_ancestor = true;
+            }
+            if matches!(
+                name.as_str(),
+                "curl.exe" | "wget.exe" | "powershell.exe" | "pwsh.exe" | "python.exe" | "python3.exe"
+            ) {
+                saw_external_cli = true;
+            }
+            if *ppid == 0 || *ppid == cur_pid {
+                break;
+            }
+            cur_pid = *ppid;
+        }
+        if saw_external_cli && !saw_antigravity_ancestor {
+            return Err("External CLI hooks require Dynamic Windows Pro.");
+        }
+        if !saw_antigravity_ancestor && !antigravity_running {
+            return Err("Antigravity not detected. Claude Code & Codex require Dynamic Windows Pro.");
+        }
+    }
+
+    Ok(())
+}

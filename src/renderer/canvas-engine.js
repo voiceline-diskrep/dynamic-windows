@@ -1062,7 +1062,29 @@ let calendarViewYear = new Date().getFullYear();
 let calendarViewMonth = new Date().getMonth(); // 0-11
 
 // Clock & Timer State
+const CLOCK_SUBMODE_ORDER = ['timer', 'stopwatch', 'focus', 'alarm'];
 let clockSubMode = 'timer'; // 'timer' | 'stopwatch' | 'focus' | 'alarm'
+let previousClockSubMode = null;
+let clockSubAnimStart = 0;
+let clockSubDirection = 1;
+let clockSubPillX = null;
+let clockSubPillW = null;
+let isClockSubPillAnimating = false;
+const timerRollDirs = { h: 1, m: 1, s: 1 };
+const alarmRollDirs = { h: 1, m: 1 };
+
+function switchClockSubMode(nextMode) {
+  if (!nextMode || nextMode === clockSubMode) return;
+  const prevIdx = CLOCK_SUBMODE_ORDER.indexOf(clockSubMode);
+  const nextIdx = CLOCK_SUBMODE_ORDER.indexOf(nextMode);
+  previousClockSubMode = clockSubMode;
+  clockSubMode = nextMode;
+  clockSubDirection = (prevIdx === -1 || nextIdx === -1 || nextIdx >= prevIdx) ? 1 : -1;
+  clockSubAnimStart = (reducedMotionEnabled || liteModeEnabled) ? 0 : performance.now();
+  isClockSubPillAnimating = !(reducedMotionEnabled || liteModeEnabled);
+  requestFrame();
+}
+
 let timerDurationSec = 300;
 let timerRemainingSec = 300;
 let timerRunning = false;
@@ -1926,6 +1948,71 @@ function drawVectorSymbol(c, type, cx, cy, size = 12, color = '#e4e4e7') {
     c.lineTo(cx, cy);
     c.lineTo(cx + s * 0.35, cy + s * 0.2);
     c.stroke();
+  } else if (type === 'stopwatch') {
+    // Top crown stem & side pusher
+    c.beginPath();
+    c.moveTo(cx - s * 0.28, cy - s * 0.92);
+    c.lineTo(cx + s * 0.28, cy - s * 0.92);
+    c.moveTo(cx, cy - s * 0.92);
+    c.lineTo(cx, cy - s * 0.68);
+    c.moveTo(cx + s * 0.56, cy - s * 0.62);
+    c.lineTo(cx + s * 0.76, cy - s * 0.42);
+    c.stroke();
+    // Main dial + sweep hand
+    c.beginPath();
+    c.arc(cx, cy + s * 0.12, s * 0.74, 0, Math.PI * 2);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(cx, cy + s * 0.12);
+    c.lineTo(cx + s * 0.36, cy - s * 0.18);
+    c.stroke();
+  } else if (type === 'book') {
+    // Clean open book (left + right curved pages and spine)
+    c.beginPath();
+    c.moveTo(cx, cy - s * 0.55);
+    c.quadraticCurveTo(cx - s * 0.45, cy - s * 0.72, cx - s * 0.85, cy - s * 0.52);
+    c.lineTo(cx - s * 0.85, cy + s * 0.58);
+    c.quadraticCurveTo(cx - s * 0.45, cy + s * 0.38, cx, cy + s * 0.62);
+    c.quadraticCurveTo(cx + s * 0.45, cy + s * 0.38, cx + s * 0.85, cy + s * 0.58);
+    c.lineTo(cx + s * 0.85, cy - s * 0.52);
+    c.quadraticCurveTo(cx + s * 0.45, cy - s * 0.72, cx, cy - s * 0.55);
+    c.moveTo(cx, cy - s * 0.55);
+    c.lineTo(cx, cy + s * 0.62);
+    c.stroke();
+  } else if (type === 'bed_alarm') {
+    // Classic twin-bell bedside alarm clock
+    c.beginPath();
+    c.arc(cx, cy + s * 0.08, s * 0.66, 0, Math.PI * 2);
+    c.stroke();
+    // Left & right top bells
+    c.beginPath();
+    c.arc(cx - s * 0.58, cy - s * 0.56, s * 0.28, Math.PI * 0.85, Math.PI * 1.95);
+    c.stroke();
+    c.beginPath();
+    c.arc(cx + s * 0.58, cy - s * 0.56, s * 0.28, Math.PI * 1.05, Math.PI * 2.15);
+    c.stroke();
+    // Bottom bedside feet
+    c.beginPath();
+    c.moveTo(cx - s * 0.44, cy + s * 0.66);
+    c.lineTo(cx - s * 0.64, cy + s * 0.88);
+    c.moveTo(cx + s * 0.44, cy + s * 0.66);
+    c.lineTo(cx + s * 0.64, cy + s * 0.88);
+    // Clock hands
+    c.moveTo(cx, cy - s * 0.26);
+    c.lineTo(cx, cy + s * 0.08);
+    c.lineTo(cx + s * 0.28, cy + s * 0.22);
+    c.stroke();
+  } else if (type === 'lock') {
+    // Shackle + lock body
+    c.beginPath();
+    c.arc(cx, cy - s * 0.24, s * 0.38, Math.PI, 0, false);
+    c.lineTo(cx + s * 0.38, cy - s * 0.05);
+    c.moveTo(cx - s * 0.38, cy - s * 0.24);
+    c.lineTo(cx - s * 0.38, cy - s * 0.05);
+    c.stroke();
+    c.beginPath();
+    c.roundRect(cx - s * 0.58, cy - s * 0.05, s * 1.16, s * 0.88, Math.max(1.5, size * 0.14));
+    c.stroke();
   }
   c.restore();
 }
@@ -1939,11 +2026,12 @@ let copiedFeedbackId = null;
 let copiedFeedbackTimer = null;
 let shelfDragCandidate = null;
 let currentRestingWidth = UI.REST_W;
-let dynamicLyricsEnabled = true;
+let licenseState = { isPro: false, status: 'free', keyMasked: '' };
+let dynamicLyricsEnabled = false;
 let liveLyricsEnabled = true;
-let lyricModeToggleAnim = 1.0; // 0.0 = Line, 1.0 = Word
+let lyricModeToggleAnim = 0.0; // 0.0 = Line, 1.0 = Word
 let lyricModeStageAnimStart = 0;
-let lyricModeStageTarget = 'word';
+let lyricModeStageTarget = 'line';
 let albumColorGradientEnabled = true;
 let wasShelfDragging = false;
 let currentVolume = 0.66;
@@ -2968,7 +3056,12 @@ window.addEventListener('drop', (e) => {
   e.stopPropagation();
   isDraggingOver = false;
   soundFX.play('drop');
-  const isOneTime = e.clientX < (window.innerWidth / 2);
+  const isOneTime = licenseState.isPro ? (e.clientX < (window.innerWidth / 2)) : true;
+  if (!licenseState.isPro && e.clientX >= (window.innerWidth / 2)) {
+    soundFX.play('tap');
+    ipcRenderer.send('open-settings');
+    return;
+  }
   if (e.dataTransfer) {
     const fileList = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
     if (fileList.length === 0 && e.dataTransfer.items) {
@@ -3508,7 +3601,7 @@ function handleButtonClick(id, data) {
     else if (timerRunning) clockSubMode = 'timer';
     targetProgress = 1.0;
   } else if (id && id.startsWith('clock_submode_')) {
-    clockSubMode = id.replace('clock_submode_', '');
+    switchClockSubMode(id.replace('clock_submode_', ''));
   } else if (id && id.startsWith('timer_preset_')) {
     const sec = Number(data) || 300;
     timerDurationSec = sec;
@@ -3526,17 +3619,21 @@ function handleButtonClick(id, data) {
     timerRunning = false;
   } else if (id && id.startsWith('timer_inc_')) {
     const unit = id.replace('timer_inc_', '');
+    timerRollDirs[unit] = 1;
     if (unit === 'h') adjustTimerHours(1);
     else if (unit === 'm') adjustTimerMins(1);
     else if (unit === 's') adjustTimerSecs(1);
   } else if (id && id.startsWith('timer_dec_')) {
     const unit = id.replace('timer_dec_', '');
+    timerRollDirs[unit] = -1;
     if (unit === 'h') adjustTimerHours(-1);
     else if (unit === 'm') adjustTimerMins(-1);
     else if (unit === 's') adjustTimerSecs(-1);
   } else if (id === 'timer_minus') {
+    timerRollDirs.m = -1;
     adjustTimerMins(-1);
   } else if (id === 'timer_plus') {
+    timerRollDirs.m = 1;
     adjustTimerMins(1);
   } else if (id === 'sw_start_pause') {
     stopwatchRunning = !stopwatchRunning;
@@ -3582,13 +3679,17 @@ function handleButtonClick(id, data) {
     focusRunning = false;
     focusMode = 'work';
     focusRemainingSec = focusWorkDurationMin * 60;
-  } else if (id === 'alarm_hour_inc') {
+  } else if (id === 'alarm_hour_inc' || id === 'alarm_inc_h') {
+    alarmRollDirs.h = 1;
     alarmPickerHour = (alarmPickerHour % 12) + 1;
-  } else if (id === 'alarm_hour_dec') {
+  } else if (id === 'alarm_hour_dec' || id === 'alarm_dec_h') {
+    alarmRollDirs.h = -1;
     alarmPickerHour = ((alarmPickerHour - 2 + 12) % 12) + 1;
-  } else if (id === 'alarm_min_inc') {
+  } else if (id === 'alarm_min_inc' || id === 'alarm_inc_m') {
+    alarmRollDirs.m = 1;
     alarmPickerMinute = (alarmPickerMinute + 1) % 60;
-  } else if (id === 'alarm_min_dec') {
+  } else if (id === 'alarm_min_dec' || id === 'alarm_dec_m') {
+    alarmRollDirs.m = -1;
     alarmPickerMinute = (alarmPickerMinute - 1 + 60) % 60;
   } else if (id === 'alarm_toggle_ampm') {
     alarmPickerAmPm = alarmPickerAmPm === 'AM' ? 'PM' : 'AM';
@@ -3869,6 +3970,11 @@ function handleButtonClick(id, data) {
   } else if (id === 'nav_settings') {
     ipcRenderer.send('open-settings');
   } else if (id === 'toggle_dynamic_lyrics') {
+    if (!licenseState.isPro) {
+      soundFX.play('tap');
+      ipcRenderer.send('open-settings');
+      return;
+    }
     dynamicLyricsEnabled = !dynamicLyricsEnabled;
     lyricModeStageTarget = dynamicLyricsEnabled ? 'word' : 'line';
     lyricModeStageAnimStart = (reducedMotionEnabled || liteModeEnabled) ? 0 : performance.now();
@@ -4192,6 +4298,18 @@ try {
     requestFrame();
   }).catch(() => {});
 } catch (e) {}
+ipcRenderer.on('license-status-changed', (event, data) => {
+  if (data && typeof data === 'object') {
+    licenseState = { ...licenseState, ...data, isPro: Boolean(data.isPro) };
+    if (!licenseState.isPro) {
+      dynamicLyricsEnabled = false;
+      lyricModeToggleAnim = 0.0;
+      lyricModeStageTarget = 'line';
+    }
+    requestFrame();
+  }
+});
+
 ipcRenderer.on('dynamic-lyrics-toggled', (event, data) => {
   if (data && typeof data.enabled === 'boolean') {
     if (dynamicLyricsEnabled !== data.enabled) {
@@ -4443,9 +4561,12 @@ if (typeof navigator !== 'undefined' && typeof navigator.getBattery === 'functio
 }
 try {
   ipcRenderer.invoke('get-app-settings').then(res => {
+    if (res && res.license && typeof res.license === 'object') {
+      licenseState = { ...licenseState, ...res.license, isPro: Boolean(res.license.isPro) };
+    }
     if (res && res.config) {
       if (typeof res.config.dynamicLyrics === 'boolean') {
-        dynamicLyricsEnabled = res.config.dynamicLyrics;
+        dynamicLyricsEnabled = licenseState.isPro && res.config.dynamicLyrics;
         lyricModeToggleAnim = dynamicLyricsEnabled ? 1.0 : 0.0;
       }
       if (typeof res.config.liveLyrics === 'boolean') {
@@ -4697,9 +4818,11 @@ function getDynamicStateSnapshot(nowMs) {
       isCalDateAnimating ||
       isNotesSubPillAnimating ||
       isTodoCatPillAnimating ||
+      isClockSubPillAnimating ||
       voiceSessionTarget === 'todo' ||
       (todoVoiceToastUntil > nowMs) ||
       (notesSubAnimStart > 0 && (nowMs - notesSubAnimStart) < 260) ||
+      (clockSubAnimStart > 0 && (nowMs - clockSubAnimStart) < 260) ||
       (todoCatAnimStart > 0 && (nowMs - todoCatAnimStart) < 260) ||
       (calNotesAnimStart > 0 && (nowMs - calNotesAnimStart) < 280) ||
       (lyricModeStageAnimStart > 0 && (nowMs - lyricModeStageAnimStart) < 460)
@@ -5046,18 +5169,22 @@ window.addEventListener('wheel', (e) => {
     const delta = e.deltaY < 0 ? 1 : -1;
     if (hoveredButtonId === 'timer_col_h' || hoveredButtonId === 'timer_inc_h' || hoveredButtonId === 'timer_dec_h') {
       e.preventDefault();
+      timerRollDirs.h = delta;
       adjustTimerHours(delta);
       soundFX.play('tap');
     } else if (hoveredButtonId === 'timer_col_m' || hoveredButtonId === 'timer_inc_m' || hoveredButtonId === 'timer_dec_m') {
       e.preventDefault();
+      timerRollDirs.m = delta;
       adjustTimerMins(delta);
       soundFX.play('tap');
     } else if (hoveredButtonId === 'timer_col_s' || hoveredButtonId === 'timer_inc_s' || hoveredButtonId === 'timer_dec_s') {
       e.preventDefault();
+      timerRollDirs.s = delta;
       adjustTimerSecs(delta);
       soundFX.play('tap');
     } else if (hoveredButtonId && hoveredButtonId.startsWith('timer_')) {
       e.preventDefault();
+      timerRollDirs.m = delta;
       adjustTimerMins(delta);
       soundFX.play('tap');
     }
@@ -5065,10 +5192,12 @@ window.addEventListener('wheel', (e) => {
     const delta = e.deltaY < 0 ? 1 : -1;
     if (hoveredButtonId === 'alarm_col_h' || hoveredButtonId === 'alarm_inc_h' || hoveredButtonId === 'alarm_dec_h') {
       e.preventDefault();
+      alarmRollDirs.h = delta;
       alarmPickerHour = ((alarmPickerHour - 1 + delta + 12) % 12) + 1;
       soundFX.play('tap');
     } else if (hoveredButtonId === 'alarm_col_m' || hoveredButtonId === 'alarm_inc_m' || hoveredButtonId === 'alarm_dec_m') {
       e.preventDefault();
+      alarmRollDirs.m = delta;
       alarmPickerMinute = (alarmPickerMinute + delta + 60) % 60;
       soundFX.play('tap');
     }
@@ -8869,42 +8998,130 @@ function renderClockTabView(x, y, w, h) {
   const contentW = w - padding * 2;
   const contentX = x + padding;
 
-  // Sub-mode switcher pills at top: [ Timer ] [ Stopwatch ] [ Focus Mode ] [ Alarm ] (zero emojis)
+  // Sub-mode switcher pills with clean vector icons & animated sliding pill
   const modes = [
-    { id: 'timer', label: 'Timer', w: 72 },
-    { id: 'stopwatch', label: 'Stopwatch', w: 86 },
-    { id: 'focus', label: 'Focus Mode', w: 92 },
-    { id: 'alarm', label: 'Alarm', w: 72 }
+    { id: 'timer', label: 'Timer', icon: 'clock', w: 78 },
+    { id: 'stopwatch', label: 'Stopwatch', icon: 'stopwatch', w: 96 },
+    { id: 'focus', label: 'Focus', icon: 'book', w: 78 },
+    { id: 'alarm', label: 'Alarm', icon: 'bed_alarm', w: 78 }
   ];
-  const modeH = 22;
-  let curX = contentX;
+  const modeH = 24;
+  const modeGap = 6;
+  const totalBarW = modes.reduce((acc, m) => acc + m.w, 0) + modeGap * (modes.length - 1);
+  let curX = contentX + Math.max(0, (contentW - totalBarW) / 2);
 
+  // Subtle recessed track behind the 4 sub-tabs
+  ctx.beginPath();
+  ctx.roundRect(curX - 3, topY - 2, totalBarW + 6, modeH + 4, 9);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+  ctx.fill();
+
+  const layouts = [];
+  let activeLayout = null;
   modes.forEach(m => {
+    const item = { ...m, x: curX };
+    layouts.push(item);
+    if (m.id === clockSubMode) activeLayout = item;
+    curX += m.w + modeGap;
+  });
+
+  if (activeLayout) {
+    if (reducedMotionEnabled || liteModeEnabled || clockSubPillX === null) {
+      clockSubPillX = activeLayout.x;
+      clockSubPillW = activeLayout.w;
+      isClockSubPillAnimating = false;
+    } else {
+      const step = computeSlidingPillStep(
+        clockSubPillX,
+        clockSubPillW,
+        activeLayout.x,
+        activeLayout.w,
+        currentDt || 0.016,
+        animSpeedMultiplier || 1.0
+      );
+      clockSubPillX = step.x;
+      clockSubPillW = step.w;
+      isClockSubPillAnimating = !step.isSettled;
+    }
+    ctx.beginPath();
+    ctx.roundRect(clockSubPillX, topY, clockSubPillW, modeH, 7);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+  }
+
+  layouts.forEach(m => {
     const isCur = clockSubMode === m.id;
     const isHov = hoveredButtonId === `clock_submode_${m.id}`;
-    ctx.beginPath();
-    ctx.roundRect(curX, topY, m.w, modeH, 7);
-    ctx.fillStyle = isCur ? 'rgba(255, 255, 255, 0.20)' : (isHov ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.05)');
-    ctx.fill();
-    if (isCur) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
-      ctx.lineWidth = 0.85;
-      ctx.stroke();
+    if (!isCur && isHov) {
+      ctx.beginPath();
+      ctx.roundRect(m.x, topY, m.w, modeH, 7);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fill();
     }
-
+    const fg = isCur ? '#ffffff' : (isHov ? '#f4f4f5' : '#a1a1aa');
     ctx.font = '600 10.5px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = isCur ? '#ffffff' : (isHov ? '#f4f4f5' : '#a1a1aa');
-    ctx.textAlign = 'center';
+    const textW = ctx.measureText(m.label).width;
+    const iconSize = 11;
+    const iconGap = 5;
+    const groupW = iconSize + iconGap + textW;
+    const startX = m.x + (m.w - groupW) / 2;
+    drawVectorSymbol(ctx, m.icon, startX + iconSize / 2, topY + modeH / 2, iconSize, fg);
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(m.label, curX + m.w / 2, topY + modeH / 2);
+    ctx.fillText(m.label, startX + iconSize + iconGap, topY + modeH / 2 + 0.5);
 
-    interactiveButtons.push({ id: `clock_submode_${m.id}`, x: curX, y: topY, w: m.w, h: modeH });
-    curX += m.w + 8;
+    interactiveButtons.push({ id: `clock_submode_${m.id}`, x: m.x, y: topY, w: m.w, h: modeH });
   });
 
   const stageY = topY + 34;
+  const nowPerf = performance.now();
+  const subDur = Math.max(120, 220 / (animSpeedMultiplier || 1.0));
+  const subElapsed = nowPerf - clockSubAnimStart;
+  const subProgress = clockSubAnimStart > 0 ? Math.min(1.0, subElapsed / subDur) : 1.0;
+  if (clockSubAnimStart > 0 && subProgress >= 1.0) {
+    clockSubAnimStart = 0;
+    previousClockSubMode = null;
+  }
+  const isSubTrans = subProgress < 1.0 && previousClockSubMode && previousClockSubMode !== clockSubMode;
 
-  if (clockSubMode === 'timer') {
+  if (isSubTrans) {
+    const offsets = getTabTransitionOffsets(clockSubDirection, subProgress, 24);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(contentX - 6, stageY - 6, contentW + 12, Math.max(60, h - (stageY - y) + 6));
+    ctx.clip();
+
+    if (offsets.outgoingAlpha > 0.01) {
+      const savedLen = interactiveButtons.length;
+      ctx.save();
+      ctx.globalAlpha = offsets.outgoingAlpha;
+      ctx.translate(offsets.outgoingOffset, 0);
+      renderClockSubModeStage(previousClockSubMode, contentX, stageY, contentW, h);
+      ctx.restore();
+      interactiveButtons.length = savedLen;
+    }
+
+    const inStart = interactiveButtons.length;
+    ctx.save();
+    ctx.globalAlpha = offsets.incomingAlpha;
+    ctx.translate(offsets.incomingOffset, 0);
+    renderClockSubModeStage(clockSubMode, contentX, stageY, contentW, h);
+    ctx.restore();
+    for (let i = inStart; i < interactiveButtons.length; i++) {
+      interactiveButtons[i].x += offsets.incomingOffset;
+    }
+    ctx.restore();
+  } else {
+    renderClockSubModeStage(clockSubMode, contentX, stageY, contentW, h);
+  }
+}
+
+function renderClockSubModeStage(subMode, contentX, stageY, contentW, h) {
+  if (subMode === 'timer') {
     const totalSec = Math.max(0, Math.round(timerRemainingSec));
     const curH = Math.floor(totalSec / 3600);
     const curM = Math.floor((totalSec % 3600) / 60);
@@ -8949,13 +9166,14 @@ function renderClockTabView(x, y, w, h) {
       ctx.fillText('▲', col.x + colW / 2, stageY + 10);
       interactiveButtons.push({ id: `timer_inc_${col.id}`, data: col.id, x: col.x + 4, y: stageY + 3, w: colW - 8, h: 14 });
 
-      // Digit Value with Rolling Tumbler Lock Wheel Animation
+      // Digit Value with Bidirectional Rolling Tumbler Lock Wheel Animation
       drawRollingTime(ctx, `timer_col_${col.id}`, col.val, col.x + colW / 2, stageY + 32, {
         font: '700 26px "Segoe UI Variable Display", Inter, sans-serif',
         fillStyle: timerRunning ? '#38bdf8' : (isColHov ? '#ffffff' : '#f1f5f9'),
         align: 'center',
         baseline: 'middle',
-        isHovered: isColHov
+        isHovered: isColHov,
+        direction: timerRunning ? -1 : (timerRollDirs[col.id] || 1)
       });
 
       // Bottom Stepper [ ▼ ]
@@ -9069,7 +9287,7 @@ function renderClockTabView(x, y, w, h) {
     ctx.fillText('Clear', clrX + clrW / 2, btnRowY + ctlH / 2);
     interactiveButtons.push({ id: 'timer_clear', x: clrX, y: btnRowY, w: clrW, h: ctlH });
 
-  } else if (clockSubMode === 'stopwatch') {
+  } else if (subMode === 'stopwatch') {
     // Millisecond Stopwatch
     const swTimeStr = formatStopwatchMs(stopwatchElapsedMs);
     ctx.font = '700 44px "Segoe UI Variable Display", Inter, sans-serif';
@@ -9129,7 +9347,7 @@ function renderClockTabView(x, y, w, h) {
       ctx.fillText(`Lap ${stopwatchLaps.length}: ${formatStopwatchMs(lastLap.time)} • Total Laps: ${stopwatchLaps.length}`, contentX + contentW / 2, btnRowY + ctlH + 18);
     }
 
-  } else if (clockSubMode === 'focus') {
+  } else if (subMode === 'focus') {
     const isBreak = focusMode !== 'work';
     const focusStr = formatTimerSeconds(focusRemainingSec);
     const midX = contentX + contentW / 2;
@@ -9265,7 +9483,7 @@ function renderClockTabView(x, y, w, h) {
     ctx.fillStyle = isRstHov ? '#ffffff' : '#cbd5e1';
     ctx.fillText('Reset', rstX + rstW / 2, btnRowY + ctlH / 2);
     interactiveButtons.push({ id: 'focus_reset', x: rstX, y: btnRowY, w: rstW, h: ctlH });
-  } else if (clockSubMode === 'alarm') {
+  } else if (subMode === 'alarm') {
     // ---------------------------------------------------------
     // 4. CLOCK SUB-MODE: ALARM
     // ---------------------------------------------------------
@@ -9391,13 +9609,14 @@ function renderClockTabView(x, y, w, h) {
       ctx.fillText('▲', hColX + colW / 2, colY + 9);
       interactiveButtons.push({ id: 'alarm_inc_h', x: hColX, y: colY, w: colW, h: 16 });
 
-      // Hour digit with rolling tumbler animation
+      // Hour digit with bidirectional rolling tumbler animation
       drawRollingTime(ctx, 'alarm_picker_h', String(alarmPickerHour).padStart(2, '0'), hColX + colW / 2, colY + colH / 2 + 1, {
         font: '700 22px "Segoe UI Variable Display", Inter, sans-serif',
         fillStyle: '#ffffff',
         align: 'center',
         baseline: 'middle',
-        isHovered: isHColHov
+        isHovered: isHColHov,
+        direction: alarmRollDirs.h || 1
       });
 
       // Down arrow
@@ -9431,13 +9650,14 @@ function renderClockTabView(x, y, w, h) {
       ctx.fillText('▲', mColX + colW / 2, colY + 9);
       interactiveButtons.push({ id: 'alarm_inc_m', x: mColX, y: colY, w: colW, h: 16 });
 
-      // Minute digit with rolling tumbler animation
+      // Minute digit with bidirectional rolling tumbler animation
       drawRollingTime(ctx, 'alarm_picker_m', String(alarmPickerMinute).padStart(2, '0'), mColX + colW / 2, colY + colH / 2 + 1, {
         font: '700 22px "Segoe UI Variable Display", Inter, sans-serif',
         fillStyle: '#ffffff',
         align: 'center',
         baseline: 'middle',
-        isHovered: isMColHov
+        isHovered: isMColHov,
+        direction: alarmRollDirs.m || 1
       });
 
       // Minute Down arrow
@@ -9549,7 +9769,8 @@ function renderClockTabView(x, y, w, h) {
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
           const timeText = `${String(al.hour).padStart(2, '0')}:${String(al.minute).padStart(2, '0')} ${al.ampm}`;
-          ctx.fillText(`⏰ ${timeText}`, listCardX + 20, ry + rowH / 2);
+          drawVectorSymbol(ctx, 'bed_alarm', listCardX + 24, ry + rowH / 2, 11, al.enabled ? '#ffffff' : '#71717a');
+          ctx.fillText(timeText, listCardX + 36, ry + rowH / 2);
 
           // Status label
           ctx.font = '500 10px "Segoe UI Variable Text", Inter, sans-serif';
@@ -11255,8 +11476,14 @@ function renderMediaView(x, y, w, h) {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = lyricModeToggleAnim < 0.5 ? '#ffffff' : '#93c5fd';
       ctx.fillText('Line', toggleX + thumbPad + thumbW / 2, toggleY + toggleH / 2);
-      ctx.fillStyle = lyricModeToggleAnim >= 0.5 ? '#ffffff' : '#93c5fd';
-      ctx.fillText('Word', toggleX + thumbPad + thumbW * 1.5, toggleY + toggleH / 2);
+      if (licenseState.isPro) {
+        ctx.fillStyle = lyricModeToggleAnim >= 0.5 ? '#ffffff' : '#93c5fd';
+        ctx.fillText('Word', toggleX + thumbPad + thumbW * 1.5, toggleY + toggleH / 2);
+      } else {
+        ctx.fillStyle = 'rgba(253, 230, 138, 0.72)';
+        drawVectorSymbol(ctx, 'lock', toggleX + thumbPad + thumbW * 1.18, toggleY + toggleH / 2, 7.5, '#fbbf24');
+        ctx.fillText('Word', toggleX + thumbPad + thumbW * 1.62, toggleY + toggleH / 2);
+      }
       ctx.restore();
 
       if (showMediaLyrics) {
@@ -11846,30 +12073,49 @@ function renderDropZoneView(x, y, w, h) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
     ctx.fillText('(WhatsApp, Discord, Browser, etc.)', leftX + zoneW / 2, listY + zoneH / 2 + 38);
 
-    // Right Zone: Keep (custom vector pin)
-    const isKeepHover = dropZoneHoverZone === 'keep';
+    // Right Zone: Keep on Shelf (Pro-only permanent pinning)
+    const canPinShelf = Boolean(licenseState.isPro);
+    const isKeepHover = canPinShelf && dropZoneHoverZone === 'keep';
     ctx.save();
     ctx.setLineDash([5, 5]);
-    ctx.strokeStyle = isKeepHover ? '#10b981' : 'rgba(16, 185, 129, 0.45)';
+    ctx.strokeStyle = !canPinShelf
+      ? 'rgba(245, 158, 11, 0.28)'
+      : (isKeepHover ? '#10b981' : 'rgba(16, 185, 129, 0.45)');
     ctx.lineWidth = isKeepHover ? 2 : 1.5;
     ctx.beginPath();
     ctx.roundRect(rightX, listY, zoneW, zoneH, 12);
-    ctx.fillStyle = isKeepHover ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.05)';
+    ctx.fillStyle = !canPinShelf
+      ? 'rgba(255, 255, 255, 0.025)'
+      : (isKeepHover ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.05)');
     ctx.fill();
     ctx.stroke();
     ctx.restore();
 
-    drawVectorSymbol(ctx, 'pin', rightX + zoneW / 2, listY + zoneH / 2 - 26, 22, isKeepHover ? '#34d399' : '#10b981');
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '700 13px "Segoe UI Variable Display", Inter, sans-serif';
-    ctx.fillStyle = isKeepHover ? '#34d399' : '#10b981';
-    ctx.fillText('Keep on Shelf', rightX + zoneW / 2, listY + zoneH / 2 + 6);
-    ctx.font = '500 10px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-    ctx.fillText('Stays permanently on shelf', rightX + zoneW / 2, listY + zoneH / 2 + 24);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-    ctx.fillText('Until you remove it', rightX + zoneW / 2, listY + zoneH / 2 + 38);
+    if (canPinShelf) {
+      drawVectorSymbol(ctx, 'pin', rightX + zoneW / 2, listY + zoneH / 2 - 26, 22, isKeepHover ? '#34d399' : '#10b981');
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 13px "Segoe UI Variable Display", Inter, sans-serif';
+      ctx.fillStyle = isKeepHover ? '#34d399' : '#10b981';
+      ctx.fillText('Keep on Shelf', rightX + zoneW / 2, listY + zoneH / 2 + 6);
+      ctx.font = '500 10px "Segoe UI Variable Text", Inter, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.fillText('Stays permanently on shelf', rightX + zoneW / 2, listY + zoneH / 2 + 24);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.fillText('Until you remove it', rightX + zoneW / 2, listY + zoneH / 2 + 38);
+    } else {
+      drawVectorSymbol(ctx, 'lock', rightX + zoneW / 2, listY + zoneH / 2 - 26, 22, '#fbbf24');
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 13px "Segoe UI Variable Display", Inter, sans-serif';
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText('Keep on Shelf · PRO', rightX + zoneW / 2, listY + zoneH / 2 + 6);
+      ctx.font = '500 10px "Segoe UI Variable Text", Inter, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+      ctx.fillText('Permanent pinning requires Pro', rightX + zoneW / 2, listY + zoneH / 2 + 24);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.fillText('Drop on left for free temporary use', rightX + zoneW / 2, listY + zoneH / 2 + 38);
+    }
     return;
   }
 
@@ -11897,7 +12143,13 @@ function renderDropZoneView(x, y, w, h) {
 
     ctx.fillStyle = '#71717a';
     ctx.font = '400 11px "Segoe UI Variable Text", Inter, sans-serif';
-    ctx.fillText('Split into One-Time Use or Keep when dragging in', contentX + contentW / 2, listY + emptyH / 2 + 28);
+    ctx.fillText(
+      licenseState.isPro
+        ? 'Split into One-Time Use or Keep when dragging in'
+        : 'Temporary One-Time storage (Upgrade to Pro to pin permanently)',
+      contentX + contentW / 2,
+      listY + emptyH / 2 + 28
+    );
   } else {
     // Neat 3-column square tile grid (3 side-by-side per row, wrapping cleanly downwards)
     const cols = 3;

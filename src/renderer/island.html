@@ -954,6 +954,57 @@
       background: #e4e4e7;
       color: #09090b;
     }
+    .ob-ai-card.locked {
+      opacity: 0.72;
+      border-color: rgba(245, 158, 11, 0.22);
+    }
+    .ob-ai-card.locked:hover {
+      border-color: rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.08);
+    }
+    .ob-pro-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.42);
+      flex-shrink: 0;
+    }
+    .ob-pro-note {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: rgba(245, 158, 11, 0.08);
+      border: 1px solid rgba(245, 158, 11, 0.24);
+      font-size: 11px;
+      line-height: 1.45;
+      color: #e4e4e7;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .ob-pro-link-btn {
+      padding: 5px 10px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid rgba(245, 158, 11, 0.55);
+      background: rgba(245, 158, 11, 0.18);
+      color: #fde68a;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ob-pro-link-btn:hover {
+      background: rgba(245, 158, 11, 0.30);
+    }
   </style>
 </head>
 <body>
@@ -1142,37 +1193,41 @@
           </div>
         </div>
 
-        <!-- Step 6: AI Assistants (Stacked: Antigravity -> Claude Code -> Codex + Skip) -->
+        <!-- Step 6: AI Assistants (Antigravity Free, Claude Code & Codex Pro) -->
         <div class="ob-step" data-step="5">
           <div class="ob-title">AI Coding Assistants</div>
-          <div class="ob-sub">Select the AI tools you use so Dynamic Windows can track live progress.</div>
+          <div class="ob-sub">Antigravity is included free. Claude Code and Codex require Dynamic Windows Pro ($7.99 one-time), or you can use Dynamic Windows free without paying.</div>
           <div class="ob-ai-stack">
             <div class="ob-ai-card selected" data-ai="antigravity">
               <img class="ob-ai-logo" src="antigravity_logo.png" alt="Antigravity" />
               <div class="ob-ai-info">
                 <div class="ob-ai-name">Antigravity</div>
-                <div class="ob-ai-desc">Track agent tasks, tool steps, and progress live</div>
+                <div class="ob-ai-desc">Included free — track agent tasks, tool steps, and progress live</div>
               </div>
               <div class="ob-ai-check">✓</div>
             </div>
-            <div class="ob-ai-card selected" data-ai="claude">
+            <div class="ob-ai-card locked" data-ai="claude" data-pro-only="true">
               <img class="ob-ai-logo" src="claude_code_logo.svg" alt="Claude Code" />
               <div class="ob-ai-info">
                 <div class="ob-ai-name">Claude Code</div>
-                <div class="ob-ai-desc">Monitor Claude Code terminal sessions and edits</div>
+                <div class="ob-ai-desc">Monitor Claude Code terminal sessions and edits (Pro)</div>
               </div>
-              <div class="ob-ai-check">✓</div>
+              <span class="ob-pro-pill">PRO</span>
             </div>
-            <div class="ob-ai-card selected" data-ai="codex">
+            <div class="ob-ai-card locked" data-ai="codex" data-pro-only="true">
               <img class="ob-ai-logo" src="codex_logo.svg" alt="Codex" />
               <div class="ob-ai-info">
                 <div class="ob-ai-name">ChatGPT Codex</div>
-                <div class="ob-ai-desc">Monitor Codex CLI reasoning and shell runs</div>
+                <div class="ob-ai-desc">Monitor Codex CLI reasoning and shell runs (Pro)</div>
               </div>
-              <div class="ob-ai-check">✓</div>
+              <span class="ob-pro-pill">PRO</span>
             </div>
           </div>
-          <button type="button" class="ob-skip-ai" id="ob-skip-ai-btn">I don't use AI / I'll do it later</button>
+          <div class="ob-pro-note" id="ob-pro-note">
+            <span>Want Claude Code or Codex? Unlock Dynamic Windows Pro ($7.99 one-time), or continue free with Antigravity.</span>
+            <button type="button" class="ob-pro-link-btn" id="ob-get-pro-btn">Get Pro ($7.99)</button>
+          </div>
+          <button type="button" class="ob-skip-ai" id="ob-skip-ai-btn">I don't use AI / Continue Free</button>
         </div>
 
         <!-- Step 7: Welcome Motion Graphic Finale -->
@@ -1224,7 +1279,8 @@
       let chosenSpeed = 0.6;
       let chosenFps = 0;
       let chosenSongPopup = true;
-      let chosenAi = new Set(['antigravity', 'claude', 'codex']);
+      let chosenAi = new Set(['antigravity']);
+      let obIsPro = false;
       let skippedAi = false;
       let miniPreviewTimer = null;
       let miniExpanded = false;
@@ -1320,10 +1376,48 @@
         });
       });
 
+      const obGetProBtn = document.getElementById('ob-get-pro-btn');
+      if (obGetProBtn) {
+        obGetProBtn.addEventListener('click', () => {
+          if (obIpc) obIpc.send('license-open-checkout');
+        });
+      }
+
+      function syncObLicenseUI(isPro) {
+        obIsPro = Boolean(isPro);
+        const noteEl = document.getElementById('ob-pro-note');
+        if (noteEl) noteEl.style.display = obIsPro ? 'none' : 'flex';
+        document.querySelectorAll('.ob-ai-card[data-pro-only="true"]').forEach(cardEl => {
+          const id = cardEl.dataset.ai;
+          cardEl.classList.toggle('locked', !obIsPro);
+          const pill = cardEl.querySelector('.ob-pro-pill');
+          let check = cardEl.querySelector('.ob-ai-check');
+          if (obIsPro) {
+            if (pill) pill.style.display = 'none';
+            if (!check) {
+              check = document.createElement('div');
+              check.className = 'ob-ai-check';
+              check.textContent = '✓';
+              cardEl.appendChild(check);
+            }
+            check.style.display = '';
+          } else {
+            chosenAi.delete(id);
+            cardEl.classList.remove('selected');
+            if (pill) pill.style.display = '';
+            if (check) check.style.display = 'none';
+          }
+        });
+      }
+
       document.querySelectorAll('.ob-ai-card').forEach(cardEl => {
         cardEl.addEventListener('click', () => {
-          skippedAi = false;
           const id = cardEl.dataset.ai;
+          if (cardEl.dataset.proOnly === 'true' && !obIsPro) {
+            if (obIpc) obIpc.send('license-open-checkout');
+            return;
+          }
+          skippedAi = false;
           if (chosenAi.has(id)) {
             chosenAi.delete(id);
             cardEl.classList.remove('selected');
@@ -1421,6 +1515,11 @@
         isClosing = false;
         stepIdx = 0;
         skippedAi = false;
+        if (obIpc && typeof obIpc.invoke === 'function') {
+          obIpc.invoke('license-get-status').then(st => {
+            syncObLicenseUI(Boolean(st && st.isPro));
+          }).catch(() => {});
+        }
         if (typeof window.dwSetOnboardingActive === 'function') {
           window.dwSetOnboardingActive(true);
         }

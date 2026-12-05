@@ -37,14 +37,16 @@ impl AgentHooksHandle {
     }
 }
 
-pub fn start_hooks_server<F, S>(
+pub fn start_hooks_server<F, S, P>(
     port: u16,
     on_event: F,
     state_getter: S,
+    is_pro_getter: P,
 ) -> AgentHooksHandle
 where
     F: Fn(HookEvent) + Send + Sync + 'static,
     S: Fn() -> Value + Send + Sync + 'static,
+    P: Fn() -> bool + Send + Sync + 'static,
 {
     let pending_permissions: Arc<Mutex<HashMap<String, mpsc::Sender<bool>>>> =
         Arc::new(Mutex::new(HashMap::new()));
@@ -55,6 +57,7 @@ where
     let stop_clone = stop_flag.clone();
     let on_event = Arc::new(on_event);
     let state_getter = Arc::new(state_getter);
+    let is_pro_getter = Arc::new(is_pro_getter);
 
     thread::spawn(move || {
         let addr = format!("127.0.0.1:{}", port);
@@ -88,24 +91,84 @@ where
                 continue;
             };
             let url = req.url().split('?').next().unwrap_or("/").to_string();
+            let peer_port = req.remote_addr().map(|a| a.port()).unwrap_or(0);
+            let mut client_name = String::new();
+            let mut client_env = String::new();
+            for h in req.headers() {
+                let k = h.field.as_str().as_str().to_lowercase();
+                if k == "x-dw-client-name" {
+                    client_name = h.value.as_str().to_lowercase();
+                } else if k == "x-dw-client-env" {
+                    client_env = h.value.as_str().to_lowercase();
+                }
+            }
             let mut body = String::new();
             let _ = req.as_reader().read_to_string(&mut body);
             let data: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
 
             let json_hdr = Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
+            let is_pro = is_pro_getter();
+
+            let check_free_mcp_allowed = |payload: &Value| -> Result<(), &'static str> {
+                if is_pro {
+                    return Ok(());
+                }
+                let blocked_terms = ["claude", "codex", "anthropic", "openai", "cursor", "windsurf"];
+                let provider = payload
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                for term in blocked_terms {
+                    if provider.contains(term)
+                        || client_name.contains(term)
+                        || client_env.contains(term)
+                    {
+                        return Err("Dynamic Windows Pro is required for Claude Code and Codex MCP.");
+                    }
+                }
+                crate::sys_win::verify_loopback_client_for_free_mcp(peer_port, port)
+            };
 
             match url.as_str() {
                 "/mcp/notify" => {
+                    if let Err(msg) = check_free_mcp_allowed(&data) {
+                        let resp = Response::from_string(
+                            json!({ "error": msg, "proRequired": true }).to_string(),
+                        )
+                        .with_status_code(403)
+                        .with_header(json_hdr);
+                        let _ = req.respond(resp);
+                        continue;
+                    }
                     on_event(HookEvent::McpNotify(data));
                     let resp = Response::from_string(r#"{"success":true}"#).with_header(json_hdr);
                     let _ = req.respond(resp);
                 }
                 "/mcp/shelf-file" => {
+                    if let Err(msg) = check_free_mcp_allowed(&data) {
+                        let resp = Response::from_string(
+                            json!({ "error": msg, "proRequired": true }).to_string(),
+                        )
+                        .with_status_code(403)
+                        .with_header(json_hdr);
+                        let _ = req.respond(resp);
+                        continue;
+                    }
                     on_event(HookEvent::McpShelfFile(data));
                     let resp = Response::from_string(r#"{"success":true}"#).with_header(json_hdr);
                     let _ = req.respond(resp);
                 }
                 "/mcp/set-mode" => {
+                    if let Err(msg) = check_free_mcp_allowed(&data) {
+                        let resp = Response::from_string(
+                            json!({ "error": msg, "proRequired": true }).to_string(),
+                        )
+                        .with_status_code(403)
+                        .with_header(json_hdr);
+                        let _ = req.respond(resp);
+                        continue;
+                    }
                     on_event(HookEvent::McpSetMode(data));
                     let resp = Response::from_string(r#"{"success":true}"#).with_header(json_hdr);
                     let _ = req.respond(resp);
@@ -116,10 +179,22 @@ where
                     let _ = req.respond(resp);
                 }
                 "/twocode-status" => {
-                    let resp = Response::from_string(r#"{"ok":true}"#).with_header(json_hdr);
+                    let resp = Response::from_string(
+                        json!({ "ok": true, "isPro": is_pro }).to_string(),
+                    )
+                    .with_header(json_hdr);
                     let _ = req.respond(resp);
                 }
                 "/twocode-hook" => {
+                    if !is_pro {
+                        let resp = Response::from_string(
+                            r#"{"error":"Dynamic Windows Pro is required for Claude Code and Codex hooks.","proRequired":true}"#,
+                        )
+                        .with_status_code(403)
+                        .with_header(json_hdr);
+                        let _ = req.respond(resp);
+                        continue;
+                    }
                     let evt_type = data
                         .get("event")
                         .or_else(|| data.get("type"))

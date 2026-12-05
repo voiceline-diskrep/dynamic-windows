@@ -3,8 +3,9 @@
 /**
  * Rolling Number Wheel Engine for Dynamic Windows
  * Implements mechanical combination lock tumbler wheel animations for clocks,
- * timers, and pickers. When numbers update, the old digit rolls downwards and the
- * new digit enters from above with 3D cylindrical drum shading and detent bounce.
+ * timers, and pickers. Supports bidirectional rolling:
+ *   direction >= 0 (+1): outgoing rolls downwards, incoming enters from above (e.g. 7 -> 8)
+ *   direction < 0  (-1): outgoing rolls upwards, incoming enters from below (e.g. 8 -> 7)
  */
 
 function easeOutCubic(t) {
@@ -107,6 +108,7 @@ class RollingNumberWheel {
         previous: ch,
         startTime: 0,
         duration: 250,
+        rollDirection: 1,
         isSpinning: false,
         spinStartTime: 0,
         spinDuration: 380,
@@ -115,13 +117,34 @@ class RollingNumberWheel {
       this.lastTimeString = str;
     }
 
+    // Determine roll direction for this update (+1 = roll down / incoming from top, -1 = roll up / incoming from bottom)
+    let inferredDir = 1;
+    if (options.direction === 1 || options.direction === -1) {
+      inferredDir = options.direction;
+    } else if (this.lastTimeString && this.lastTimeString !== str) {
+      const prevNumeric = parseInt(this.lastTimeString.replace(/\D/g, ''), 10);
+      const nextNumeric = parseInt(str.replace(/\D/g, ''), 10);
+      if (!isNaN(prevNumeric) && !isNaN(nextNumeric) && prevNumeric !== nextNumeric) {
+        inferredDir = nextNumeric > prevNumeric ? 1 : -1;
+      }
+    }
+
     // Check for digit changes
     for (let i = 0; i < str.length; i++) {
       const col = this.columns[i];
       const newChar = str[i];
       if (col.current !== newChar && !col.isSpinning) {
+        let dir = inferredDir;
+        if (options.direction !== 1 && options.direction !== -1 && col.current >= '0' && col.current <= '9' && newChar >= '0' && newChar <= '9') {
+          const prevD = parseInt(col.current, 10);
+          const nextD = parseInt(newChar, 10);
+          if (this.lastTimeString === str) {
+            dir = nextD >= prevD ? 1 : -1;
+          }
+        }
         col.previous = col.current;
         col.current = newChar;
+        col.rollDirection = dir;
         col.startTime = now;
         col.duration = 240;
         if (typeof options.onDigitChange === 'function') {
@@ -255,17 +278,18 @@ class RollingNumberWheel {
       ctx.clip();
 
       const ease = easeOutBack(rollProgress, 1.08);
+      const dir = col.isSpinning ? 1 : (col.rollDirection === -1 ? -1 : 1);
 
-      // Outgoing number rolls down
-      const yOut = centerY + ease * slotH;
+      // dir === +1: outgoing rolls down, incoming enters from above (e.g. 7 -> 8)
+      // dir === -1: outgoing rolls up, incoming enters from below (e.g. 8 -> 7)
+      const yOut = centerY + dir * ease * slotH;
       const alphaOut = Math.max(0, 1 - rollProgress);
       ctx.save();
       ctx.globalAlpha = (options.alpha || 1.0) * alphaOut;
       ctx.fillText(outgoingChar, colCenterX, yOut);
       ctx.restore();
 
-      // Incoming number enters from top
-      const yIn = centerY - (1 - ease) * slotH;
+      const yIn = centerY - dir * (1 - ease) * slotH;
       const alphaIn = Math.min(1.0, rollProgress * 1.35);
       ctx.save();
       ctx.globalAlpha = (options.alpha || 1.0) * alphaIn;

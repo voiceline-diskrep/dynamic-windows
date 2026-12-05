@@ -5,8 +5,10 @@ mod antigravity;
 mod assets;
 mod calls;
 mod config;
+mod crowbrain;
 mod drop_zone;
 mod hooks_server;
+mod license;
 mod media;
 mod notifications;
 mod sys_monitor;
@@ -21,6 +23,7 @@ use drop_zone::DropZone;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use hooks_server::{start_hooks_server, AgentHooksHandle, HookEvent};
+use license::LicenseManager;
 use media::MediaController;
 use notifications::NotificationMonitor;
 use sys_monitor::{BluetoothMonitor, ScreenTimeMonitor, SystemResourceMonitor};
@@ -180,6 +183,7 @@ enum UserEvent {
     TrayMenu(String),
     Hotkey(u32),
     StartupUpdateAvailable(Value),
+    LicenseUpdated(Value),
     TrimIdleMemory,
     OpenSettings,
     ExitApp,
@@ -248,6 +252,7 @@ impl ClipboardItem {
 
 struct AppState {
     config: Arc<Mutex<ConfigManager>>,
+    license: Arc<Mutex<LicenseManager>>,
     user_data: Arc<Mutex<UserDataManager>>,
     drop_zone: Arc<DropZone>,
     antigravity: Arc<Mutex<AntigravityMonitor>>,
@@ -272,6 +277,7 @@ struct AppState {
 
     last_media_sig: Mutex<String>,
     last_media_vol_sig: Mutex<String>,
+    last_crowbrain_saved_key: Mutex<String>,
     media_vol_tick: AtomicU64,
     hooks: Option<AgentHooksHandle>,
 
@@ -280,6 +286,58 @@ struct AppState {
 }
 
 impl AppState {
+    fn is_pro(&self) -> bool {
+        self.license.lock().map(|l| l.is_pro()).unwrap_or(false)
+    }
+
+    fn license_status_json(&self) -> Value {
+        self.license
+            .lock()
+            .map(|l| l.status_json())
+            .unwrap_or_else(|_| json!({ "isPro": false, "status": "free" }))
+    }
+
+    fn maybe_autosave_crowbrain(&self, ag_state: &Value) {
+        let (enabled, auto_save, vault_path) = {
+            let cfg = self.config.lock().unwrap();
+            (
+                cfg.get_bool("crowbrainEnabled", false),
+                cfg.get_bool("crowbrainAutoSave", true),
+                cfg.get_str("crowbrainVaultPath", ""),
+            )
+        };
+        if !enabled || !auto_save {
+            return;
+        }
+        let status = ag_state
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if status != "done" {
+            return;
+        }
+        let conv = ag_state
+            .get("conversationId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let phase = ag_state
+            .get("phase")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let dedup_key = format!("{}|{}|{}", conv, status, phase);
+        {
+            let mut last = self.last_crowbrain_saved_key.lock().unwrap();
+            if *last == dedup_key {
+                return;
+            }
+            *last = dedup_key;
+        }
+        let payload = ag_state.clone();
+        thread::spawn(move || {
+            let _ = crowbrain::save_context_snapshot(&vault_path, &payload);
+        });
+    }
+
     fn is_paused_for_game_mode(&self) -> bool {
         self.game_mode_enabled.load(Ordering::SeqCst)
             && (self.is_fullscreen.load(Ordering::SeqCst)
@@ -535,9 +593,11 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
         )
     };
 
+    let is_pro = state.is_pro();
+    send("license-status-changed", state.license_status_json());
     send("display-mode", json!(display_mode));
     send("animation-speed", json!(anim_speed));
-    send("dynamic-lyrics-toggled", json!({ "enabled": dyn_lyrics }));
+    send("dynamic-lyrics-toggled", json!({ "enabled": is_pro && dyn_lyrics }));
     send("live-lyrics-toggled", json!({ "enabled": live_lyrics }));
     send(
         "album-color-gradient-toggled",
@@ -563,11 +623,21 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
                 "allowSystemCleanup": cfg.get_bool("allowSystemCleanup", false)
             }),
         );
+        let (home_preset_id, home_presets_val) = if is_pro {
+            (
+                cfg.get_str("homeActivePresetId", "classic_media"),
+                cfg.get("homePresets")
+                    .cloned()
+                    .unwrap_or_else(config::default_home_presets),
+            )
+        } else {
+            ("classic_media".to_string(), config::default_home_presets())
+        };
         send(
             "home-layout-changed",
             json!({
-                "homeActivePresetId": cfg.get_str("homeActivePresetId", "classic_media"),
-                "homePresets": cfg.get("homePresets").cloned().unwrap_or_else(|| json!([]))
+                "homeActivePresetId": home_preset_id,
+                "homePresets": home_presets_val
             }),
         );
         send(
@@ -579,8 +649,13 @@ fn push_initial_states(state: &AppState, proxy: &EventLoopProxy<UserEvent>) {
             }),
         );
         if let Some(arr) = cfg.get("aiProviders").and_then(|v| v.as_array()) {
-            let list: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+            let list: Vec<String> = arr
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .filter(|s| is_pro || s.eq_ignore_ascii_case("antigravity"))
+                .collect();
             if let Ok(mut ag) = state.antigravity.lock() {
+                ag.set_pro_unlocked(is_pro);
                 ag.set_enabled_providers(&list);
             }
         }
@@ -681,17 +756,68 @@ fn handle_ipc_message(
 
         match channel {
             "get-app-settings" => {
-                let cfg = state.config.lock().unwrap().all_value();
+                let is_pro = state.is_pro();
+                let mut cfg = state.config.lock().unwrap().all_value();
+                if !is_pro {
+                    if let Some(obj) = cfg.as_object_mut() {
+                        obj.insert("dynamicLyrics".to_string(), json!(false));
+                        obj.insert("homeActivePresetId".to_string(), json!("classic_media"));
+                        obj.insert("homePresets".to_string(), config::default_home_presets());
+                        if let Some(arr) = obj.get("aiProviders").and_then(|v| v.as_array()) {
+                            let filtered: Vec<Value> = arr
+                                .iter()
+                                .filter(|v| {
+                                    v.as_str()
+                                        .map(|s| s.eq_ignore_ascii_case("antigravity"))
+                                        .unwrap_or(false)
+                                })
+                                .cloned()
+                                .collect();
+                            obj.insert("aiProviders".to_string(), Value::Array(filtered));
+                        }
+                    }
+                }
+                let cb_vault = cfg
+                    .get("crowbrainVaultPath")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let cb_url = cfg
+                    .get("crowbrainServerUrl")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("http://127.0.0.1:3345/sse");
+                let cb_status = crowbrain::check_connection(cb_vault, cb_url);
                 let dz_count = state.drop_zone.get_files().len();
                 reply(json!({
                     "config": cfg,
                     "version": APP_VERSION,
+                    "license": state.license_status_json(),
+                    "crowbrain": cb_status,
                     "dropZonePath": state.drop_zone.dir.to_string_lossy().to_string(),
                     "dropZoneCount": dz_count
                 }));
             }
             "save-app-settings" => {
-                let patch = arg0.as_object().cloned().unwrap_or_default();
+                let is_pro = state.is_pro();
+                let mut patch = arg0.as_object().cloned().unwrap_or_default();
+                if !is_pro {
+                    if patch.contains_key("dynamicLyrics") {
+                        patch.insert("dynamicLyrics".to_string(), json!(false));
+                    }
+                    patch.remove("homePresets");
+                    patch.remove("homeActivePresetId");
+                    if let Some(arr) = patch.get("aiProviders").and_then(|v| v.as_array()) {
+                        let filtered: Vec<Value> = arr
+                            .iter()
+                            .filter(|v| {
+                                v.as_str()
+                                    .map(|s| s.eq_ignore_ascii_case("antigravity"))
+                                    .unwrap_or(false)
+                            })
+                            .cloned()
+                            .collect();
+                        patch.insert("aiProviders".to_string(), Value::Array(filtered));
+                    }
+                }
                 let updated = state.config.lock().unwrap().merge(&patch);
 
                 let bcast = |ch: &str, payload: Value| {
@@ -804,8 +930,13 @@ fn handle_ipc_message(
                     );
                 }
                 if let Some(arr) = patch.get("aiProviders").and_then(|v| v.as_array()) {
-                    let list: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+                    let list: Vec<String> = arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .filter(|s| is_pro || s.eq_ignore_ascii_case("antigravity"))
+                        .collect();
                     if let Ok(mut ag) = state.antigravity.lock() {
+                        ag.set_pro_unlocked(is_pro);
                         ag.set_enabled_providers(&list);
                     }
                     bcast("ai-providers-changed", json!({ "aiProviders": list }));
@@ -833,6 +964,121 @@ fn handle_ipc_message(
                     );
                 }
                 reply(updated);
+            }
+            "license-get-status" => {
+                reply(state.license_status_json());
+            }
+            "license-activate" => {
+                let key = arg0
+                    .as_str()
+                    .or_else(|| arg0.get("key").and_then(|v| v.as_str()))
+                    .unwrap_or("")
+                    .to_string();
+                let lic_ref = state.license.clone();
+                let p = proxy.clone();
+                let target = from;
+                let rid = req_id;
+                thread::spawn(move || {
+                    let res = lic_ref.lock().unwrap().activate(&key);
+                    match res {
+                        Ok(st) => {
+                            let _ = p.send_event(UserEvent::LicenseUpdated(st.clone()));
+                            let _ = p.send_event(UserEvent::ResolveInvoke {
+                                target,
+                                id: rid,
+                                ok: true,
+                                payload: json!({ "ok": true, "license": st }),
+                            });
+                        }
+                        Err(err) => {
+                            let _ = p.send_event(UserEvent::ResolveInvoke {
+                                target,
+                                id: rid,
+                                ok: true,
+                                payload: json!({ "ok": false, "error": err }),
+                            });
+                        }
+                    }
+                });
+            }
+            "license-deactivate" => {
+                let lic_ref = state.license.clone();
+                let p = proxy.clone();
+                let target = from;
+                let rid = req_id;
+                thread::spawn(move || {
+                    let res = lic_ref.lock().unwrap().deactivate();
+                    match res {
+                        Ok(st) => {
+                            let _ = p.send_event(UserEvent::LicenseUpdated(st.clone()));
+                            let _ = p.send_event(UserEvent::ResolveInvoke {
+                                target,
+                                id: rid,
+                                ok: true,
+                                payload: json!({ "ok": true, "license": st }),
+                            });
+                        }
+                        Err(err) => {
+                            let _ = p.send_event(UserEvent::ResolveInvoke {
+                                target,
+                                id: rid,
+                                ok: true,
+                                payload: json!({ "ok": false, "error": err }),
+                            });
+                        }
+                    }
+                });
+            }
+            "crowbrain-status" | "crowbrain-test" => {
+                let (vault_path, server_url) = {
+                    let cfg = state.config.lock().unwrap();
+                    let vp = arg0
+                        .get("vaultPath")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| cfg.get_str("crowbrainVaultPath", ""));
+                    let su = arg0
+                        .get("serverUrl")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| {
+                            cfg.get_str("crowbrainServerUrl", "http://127.0.0.1:3345/sse")
+                        });
+                    (vp, su)
+                };
+                let p = proxy.clone();
+                let target = from;
+                let rid = req_id;
+                thread::spawn(move || {
+                    let st = crowbrain::check_connection(&vault_path, &server_url);
+                    let _ = p.send_event(UserEvent::ResolveInvoke {
+                        target,
+                        id: rid,
+                        ok: true,
+                        payload: st,
+                    });
+                });
+            }
+            "crowbrain-save-context" => {
+                let vault_path = {
+                    let cfg = state.config.lock().unwrap();
+                    arg0.get("vaultPath")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| cfg.get_str("crowbrainVaultPath", ""))
+                };
+                let mut snap = state.antigravity.lock().unwrap().get_state();
+                if let Some(custom_summary) = arg0.get("summary").and_then(|v| v.as_str()) {
+                    if !custom_summary.trim().is_empty() {
+                        if let Some(m) = snap.as_object_mut() {
+                            m.insert("summary".to_string(), json!(custom_summary));
+                        }
+                    }
+                }
+                match crowbrain::save_context_snapshot(&vault_path, &snap) {
+                    Ok(v) => reply(v),
+                    Err(e) => reply(json!({ "saved": false, "error": e })),
+                }
             }
             "get-system-resources" => {
                 let snap = state.resources.lock().unwrap().poll(true).to_json();
@@ -1264,7 +1510,8 @@ fn handle_ipc_message(
             state.drop_zone.reveal_in_explorer(None);
         }
         "dropzone-add-file" => {
-            let (fp, is_one_time) = if let Some(s) = arg0.as_str() {
+            let is_pro = state.is_pro();
+            let (fp, req_one_time) = if let Some(s) = arg0.as_str() {
                 (s.to_string(), false)
             } else {
                 (
@@ -1277,6 +1524,7 @@ fn handle_ipc_message(
                         .unwrap_or(false),
                 )
             };
+            let is_one_time = if is_pro { req_one_time } else { true };
             if !fp.is_empty() {
                 if let Some(dest) = state.drop_zone.add_file(&fp) {
                     state
@@ -1422,7 +1670,7 @@ fn handle_ipc_message(
                         cfg.set_key("displayMode", json!(mode));
                         (
                             cfg.get_f64("animationSpeed", 1.0),
-                            cfg.get_bool("dynamicLyrics", true),
+                            state.is_pro() && cfg.get_bool("dynamicLyrics", false),
                         )
                     };
                     let _ = proxy.send_event(UserEvent::DispatchJs {
@@ -1444,7 +1692,7 @@ fn handle_ipc_message(
             }
         }
         "set-dynamic-lyrics" => {
-            let enabled = arg0.as_bool().unwrap_or(true);
+            let enabled = state.is_pro() && arg0.as_bool().unwrap_or(false);
             state
                 .config
                 .lock()
@@ -1614,6 +1862,22 @@ fn handle_ipc_message(
         "open-settings" => {
             let _ = proxy.send_event(UserEvent::OpenSettings);
         }
+        "license-open-checkout" => {
+            let url = state
+                .license
+                .lock()
+                .map(|l| l.checkout_url().to_string())
+                .unwrap_or_else(|_| license::DEFAULT_POLAR_CHECKOUT_URL.to_string());
+            if url.starts_with("https://") || url.starts_with("http://") {
+                sys_win::shell_open(&url);
+            }
+        }
+        "crowbrain-open-vault" => {
+            let vp = state.config.lock().unwrap().get_str("crowbrainVaultPath", "");
+            let dir = crowbrain::resolve_vault_path(&vp);
+            let _ = std::fs::create_dir_all(&dir);
+            sys_win::shell_open(&dir.to_string_lossy());
+        }
         "open-external-url" => {
             if let Some(u) = arg0.as_str() {
                 if u.starts_with("https://") || u.starts_with("http://") {
@@ -1722,9 +1986,13 @@ fn main() {
     let repo_name = cfg_mgr.get_str("repoName", "dynamic-windows");
 
     let config = Arc::new(Mutex::new(cfg_mgr));
+    let license = Arc::new(Mutex::new(LicenseManager::new()));
+    let initial_is_pro = license.lock().unwrap().is_pro();
     let user_data = Arc::new(Mutex::new(UserDataManager::new()));
     let drop_zone = Arc::new(DropZone::new());
-    let antigravity = Arc::new(Mutex::new(AntigravityMonitor::new()));
+    let mut ag_init = AntigravityMonitor::new();
+    ag_init.set_pro_unlocked(initial_is_pro);
+    let antigravity = Arc::new(Mutex::new(ag_init));
     let media = Arc::new(MediaController::new());
     let calls = Arc::new(Mutex::new(CallMonitor::new()));
     let notifications = Arc::new(Mutex::new(NotificationMonitor::new(initial_suppress_toasts)));
@@ -1924,6 +2192,8 @@ fn main() {
     let ag_state_ref = antigravity.clone();
     let cfg_state_ref = config.clone();
     let dz_state_ref = drop_zone.clone();
+    let lic_hooks_ref = license.clone();
+    let lic_state_ref = license.clone();
     let hooks_handle = start_hooks_server(
         hooks_port,
         move |evt| {
@@ -1944,12 +2214,15 @@ fn main() {
                 .lock()
                 .map(|c| c.get_str("displayMode", "island"))
                 .unwrap_or_else(|_| "island".to_string());
+            let pro = lic_state_ref.lock().map(|l| l.is_pro()).unwrap_or(false);
             json!({
                 "status": status,
                 "displayMode": dm,
+                "isPro": pro,
                 "shelfFiles": dz_state_ref.get_files()
             })
         },
+        move || lic_hooks_ref.lock().map(|l| l.is_pro()).unwrap_or(false),
     );
 
     // 1. Cursor-forwarding thread for click-through hover/lump interaction (emulates Electron forward:true)
@@ -2294,8 +2567,28 @@ fn main() {
         });
     }
 
+    // 4b. Background Polar License Re-validation (+2s)
+    {
+        let lic_bg = license.clone();
+        let p_bg = proxy.clone();
+        spawn_lean("dw-license", 256, move || {
+            thread::sleep(Duration::from_secs(2));
+            let was_pro = lic_bg.lock().map(|l| l.is_pro()).unwrap_or(false);
+            let status = {
+                let mut g = lic_bg.lock().unwrap();
+                let _ = g.validate_cached();
+                g.status_json()
+            };
+            let now_pro = status.get("isPro").and_then(|v| v.as_bool()).unwrap_or(false);
+            if now_pro != was_pro {
+                let _ = p_bg.send_event(UserEvent::LicenseUpdated(status));
+            }
+        });
+    }
+
     let mut state = AppState {
         config,
+        license,
         user_data,
         drop_zone,
         antigravity,
@@ -2318,6 +2611,7 @@ fn main() {
         stop_all,
         last_media_sig: Mutex::new(String::new()),
         last_media_vol_sig: Mutex::new(String::new()),
+        last_crowbrain_saved_key: Mutex::new(String::new()),
         media_vol_tick: AtomicU64::new(0),
         hooks: Some(hooks_handle),
         tray,
@@ -2455,6 +2749,7 @@ fn main() {
                             ag.update_from_mcp(&data);
                             ag.get_state()
                         };
+                        state.maybe_autosave_crowbrain(&ag_state);
                         dispatch_to_webview(&island_webview, "antigravity-state", &ag_state);
                     }
                     HookEvent::McpShelfFile(data) => {
@@ -2505,7 +2800,37 @@ fn main() {
                 }
                 UserEvent::AntigravityChanged => {
                     let st = state.antigravity.lock().unwrap().get_state();
+                    state.maybe_autosave_crowbrain(&st);
                     dispatch_to_webview(&island_webview, "antigravity-state", &st);
+                }
+                UserEvent::LicenseUpdated(status) => {
+                    let is_pro = status.get("isPro").and_then(|v| v.as_bool()).unwrap_or(false);
+                    {
+                        let cfg = state.config.lock().unwrap();
+                        if let Ok(mut ag) = state.antigravity.lock() {
+                            ag.set_pro_unlocked(is_pro);
+                            let list: Vec<String> = cfg
+                                .get("aiProviders")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                        .collect()
+                                })
+                                .unwrap_or_else(|| vec!["antigravity".to_string()]);
+                            ag.set_enabled_providers(&list);
+                        }
+                        let dyn_lyrics = is_pro && cfg.get_bool("dynamicLyrics", false);
+                        dispatch_to_webview(
+                            &island_webview,
+                            "dynamic-lyrics-toggled",
+                            &json!({ "enabled": dyn_lyrics }),
+                        );
+                    }
+                    dispatch_to_webview(&island_webview, "license-status-changed", &status);
+                    if let Some((_, ref swv)) = settings_pair {
+                        dispatch_to_webview(swv, "license-status-changed", &status);
+                    }
                 }
                 UserEvent::CallChanged => {
                     let st = state.calls.lock().unwrap().get_state();
@@ -2557,13 +2882,14 @@ fn main() {
                     );
                 }
                 UserEvent::DropFiles(paths, is_one_time) => {
+                    let eff_one_time = if state.is_pro() { is_one_time } else { true };
                     for fp in paths {
                         if let Some(dest) = state.drop_zone.add_file(&fp) {
                             state
                                 .user_data
                                 .lock()
                                 .unwrap()
-                                .set_file_shelf_metadata(&dest.to_string_lossy(), is_one_time);
+                                .set_file_shelf_metadata(&dest.to_string_lossy(), eff_one_time);
                         }
                     }
                     let _ = island_webview.evaluate_script(
