@@ -969,6 +969,16 @@ fn handle_ipc_message(
             "license-get-status" => {
                 reply(state.license_status_json());
             }
+            "license-set-simulate-free" => {
+                let sim = arg0.as_bool().unwrap_or(false);
+                let st = {
+                    let mut lic = state.license.lock().unwrap();
+                    lic.set_simulate_free(sim);
+                    lic.status_json()
+                };
+                let _ = proxy.send_event(UserEvent::LicenseUpdated(st.clone()));
+                reply(st);
+            }
             "license-activate" => {
                 let key = arg0
                     .as_str()

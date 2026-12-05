@@ -10,11 +10,11 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Dynamic Windows Setup")]
 [assembly: AssemblyProduct("Dynamic Windows")]
 [assembly: AssemblyCompany("voiceline-diskrep")]
-[assembly: AssemblyVersion("2.6.12.0")]
-[assembly: AssemblyFileVersion("2.6.12.0")]
+[assembly: AssemblyVersion("2.6.13.0")]
+[assembly: AssemblyFileVersion("2.6.13.0")]
 
 static class Setup {
-    public const string VERSION = "2.6.12";
+    public const string VERSION = "2.6.13";
     public static string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "DynamicWindows");
     public static bool NoStart, Quiet;
 

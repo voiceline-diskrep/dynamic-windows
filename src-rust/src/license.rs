@@ -25,6 +25,8 @@ pub const DEFAULT_POLAR_CHECKOUT_URL: &str = "https://buy.polar.sh/polar_cl_p7BM
 const OFFLINE_GRACE_MS: u64 = 14 * 24 * 60 * 60 * 1000;
 /// Compiled-in entropy salt bound to DPAPI sealing.
 const DPAPI_ENTROPY: &[u8] = b"DW-PRO-LICENSE-SEAL-V1::8f9e2b7a";
+/// One-way machine fingerprint hashes automatically granted Creator Pro access.
+const CREATOR_MACHINE_HASHES: &[&str] = &["1405e6785816998f3f9854362972ded4"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct SealedLicenseRecord {
@@ -179,6 +181,7 @@ pub struct LicenseManager {
     org_id: String,
     checkout_url: String,
     machine_hash: String,
+    simulate_free: bool,
     record: Option<SealedLicenseRecord>,
 }
 
@@ -210,7 +213,18 @@ impl LicenseManager {
             org_id,
             checkout_url,
             machine_hash,
+            simulate_free: false,
             record,
+        }
+    }
+
+    pub fn is_creator_machine(&self) -> bool {
+        CREATOR_MACHINE_HASHES.contains(&self.machine_hash.as_str())
+    }
+
+    pub fn set_simulate_free(&mut self, sim: bool) {
+        if self.is_creator_machine() {
+            self.simulate_free = sim;
         }
     }
 
@@ -246,6 +260,12 @@ impl LicenseManager {
     }
 
     pub fn is_pro(&self) -> bool {
+        if self.simulate_free {
+            return false;
+        }
+        if self.is_creator_machine() {
+            return true;
+        }
         let Some(ref rec) = self.record else {
             return false;
         };
@@ -260,14 +280,21 @@ impl LicenseManager {
     }
 
     pub fn status_json(&self) -> Value {
+        let creator = self.is_creator_machine();
         let pro = self.is_pro();
-        let (masked, status, last_verified) = match &self.record {
-            Some(r) => (mask_key(&r.key), r.status.clone(), r.last_verified_ms),
-            None => (String::new(), "free".to_string(), 0),
+        let (masked, status, last_verified) = if creator && !self.simulate_free {
+            ("CREATOR-PRO".to_string(), "creator".to_string(), now_ms())
+        } else {
+            match &self.record {
+                Some(r) => (mask_key(&r.key), r.status.clone(), r.last_verified_ms),
+                None => (String::new(), "free".to_string(), 0),
+            }
         };
         json!({
             "isPro": pro,
-            "status": if pro { "granted" } else { status.as_str() },
+            "isCreator": creator,
+            "simulateFree": self.simulate_free,
+            "status": if pro { status.as_str() } else { "free" },
             "keyMasked": masked,
             "lastVerifiedAt": last_verified,
             "checkoutUrl": self.checkout_url,
@@ -464,6 +491,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dw_lic_test_{}", now_ms()));
         let _ = fs::create_dir_all(&dir);
         let mut mgr = LicenseManager::with_dir(dir.clone());
+        mgr.machine_hash = "test_non_creator_hash".to_string();
         assert!(!mgr.is_pro());
 
         mgr.record = Some(SealedLicenseRecord {
@@ -478,12 +506,16 @@ mod tests {
         assert!(mgr.is_pro());
 
         // Reload from DPAPI-sealed file on disk
-        let mgr2 = LicenseManager::with_dir(dir.clone());
+        let mut mgr2 = LicenseManager::with_dir(dir.clone());
+        mgr2.machine_hash = "test_non_creator_hash".to_string();
+        mgr2.record = LicenseManager::load_sealed(&mgr2.file_path, &mgr2.machine_hash);
         assert!(mgr2.is_pro());
         assert_eq!(mgr2.status_json()["keyMasked"], "DW-T••••ABCD");
 
         // Expired offline grace period returns false
         let mut mgr3 = LicenseManager::with_dir(dir.clone());
+        mgr3.machine_hash = "test_non_creator_hash".to_string();
+        mgr3.record = LicenseManager::load_sealed(&mgr3.file_path, &mgr3.machine_hash);
         if let Some(ref mut rec) = mgr3.record {
             rec.last_verified_ms = now_ms().saturating_sub(OFFLINE_GRACE_MS + 60_000);
         }
