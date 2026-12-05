@@ -29,6 +29,58 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn fnv1a_bytes(bytes: &[u8]) -> u64 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    if h == 0 { 1 } else { h }
+}
+
+fn detect_image_mime(buf: &[u8]) -> &'static str {
+    if buf.len() >= 12 && &buf[0..4] == b"RIFF" && &buf[8..12] == b"WEBP" {
+        "image/webp"
+    } else if buf.first() == Some(&0x89) {
+        "image/png"
+    } else if buf.first() == Some(&0xFF) {
+        "image/jpeg"
+    } else if buf.first() == Some(&0x47) {
+        "image/gif"
+    } else {
+        "image/png"
+    }
+}
+
+fn should_recheck_thumbnail(
+    is_new_key: bool,
+    cover_confirmed_fresh: bool,
+    cover_empty: bool,
+    now: u64,
+    track_started_ms: u64,
+    last_recheck_ms: u64,
+) -> bool {
+    if is_new_key {
+        return true;
+    }
+    if cover_confirmed_fresh {
+        return false;
+    }
+    let since_recheck = now.saturating_sub(last_recheck_ms);
+    if since_recheck < 850 {
+        return false;
+    }
+    let since_start = now.saturating_sub(track_started_ms);
+    if cover_empty {
+        since_start <= 12_000
+    } else {
+        since_start <= 8_000
+    }
+}
+
 fn sha1_hex_24(input: &str) -> String {
     // Minimal pure-Rust SHA-1 (RFC 3174) for lyrics cache filename compatibility
     let mut msg = input.as_bytes().to_vec();
@@ -1053,6 +1105,11 @@ struct MediaInner {
     at_ms: u64,
     cover_key: String,
     cover_url: String,
+    cover_hash: u64,
+    prev_track_cover_hash: u64,
+    cover_track_started_ms: u64,
+    cover_last_recheck_ms: u64,
+    cover_confirmed_fresh: bool,
     keep_app_id: String,
     current_song_key: String,
     current_lyrics: Vec<LyricLine>,
@@ -1093,6 +1150,11 @@ impl MediaController {
                 at_ms: 0,
                 cover_key: String::new(),
                 cover_url: String::new(),
+                cover_hash: 0,
+                prev_track_cover_hash: 0,
+                cover_track_started_ms: 0,
+                cover_last_recheck_ms: 0,
+                cover_confirmed_fresh: false,
                 keep_app_id: String::new(),
                 current_song_key: String::new(),
                 current_lyrics: Vec::new(),
@@ -1257,13 +1319,24 @@ impl MediaController {
             .min(if dur_ms > 0.0 { dur_ms } else { pos_ms })
             .round() as i64;
         let key = format!("{}|{}|{}", title, artist, album);
+        let now_poll = now_ms();
 
-        let need_art = {
+        let (is_new_cover_key, need_art) = {
             let g = self.inner.lock().unwrap();
-            g.cover_key != key
+            let is_new = g.cover_key != key;
+            let need = !title.is_empty()
+                && should_recheck_thumbnail(
+                    is_new,
+                    g.cover_confirmed_fresh,
+                    g.cover_url.is_empty(),
+                    now_poll,
+                    g.cover_track_started_ms,
+                    g.cover_last_recheck_ms,
+                );
+            (is_new, need)
         };
-        let mut new_cover_url: Option<String> = None;
-        if need_art && !title.is_empty() {
+        let mut new_cover: Option<(String, u64)> = None;
+        if need_art {
             if let Ok(thumb) = p.Thumbnail() {
                 if let Ok(op) = thumb.OpenReadAsync() {
                     if let Ok(ras) = op.get() {
@@ -1274,19 +1347,14 @@ impl MediaController {
                                     if let Ok(loaded) = load_op.get() {
                                         let mut buf = vec![0u8; loaded as usize];
                                         if reader.ReadBytes(&mut buf).is_ok() && !buf.is_empty() {
-                                            let mime = if buf[0] == 0x89 {
-                                                "image/png"
-                                            } else if buf[0] == 0xFF {
-                                                "image/jpeg"
-                                            } else if buf[0] == 0x47 {
-                                                "image/gif"
-                                            } else {
-                                                "image/png"
-                                            };
+                                            let mime = detect_image_mime(&buf);
+                                            let hash = fnv1a_bytes(&buf);
                                             let b64 = base64::engine::general_purpose::STANDARD
                                                 .encode(&buf);
-                                            new_cover_url =
-                                                Some(format!("data:{};base64,{}", mime, b64));
+                                            new_cover = Some((
+                                                format!("data:{};base64,{}", mime, b64),
+                                                hash,
+                                            ));
                                         }
                                     }
                                 }
@@ -1314,10 +1382,37 @@ impl MediaController {
             let prev_key = g.now.key.clone();
             let prev_pos = g.now.position_ms;
             let prev_at = g.at_ms;
+            let mut cover_changed = false;
 
-            if need_art {
+            if is_new_cover_key {
+                g.prev_track_cover_hash = g.cover_hash;
                 g.cover_key = key.clone();
-                g.cover_url = new_cover_url.clone().unwrap_or_default();
+                g.cover_track_started_ms = now;
+                g.cover_confirmed_fresh = false;
+            }
+            if need_art {
+                g.cover_last_recheck_ms = now;
+                match new_cover {
+                    Some((url, hash)) => {
+                        if hash != 0 && hash != g.prev_track_cover_hash {
+                            g.cover_confirmed_fresh = true;
+                        }
+                        if is_new_cover_key || hash != g.cover_hash || g.cover_url.is_empty() {
+                            g.cover_url = url;
+                            g.cover_hash = hash;
+                            cover_changed = true;
+                        }
+                    }
+                    None => {
+                        if is_new_cover_key {
+                            if !g.cover_url.is_empty() {
+                                cover_changed = true;
+                            }
+                            g.cover_url.clear();
+                            g.cover_hash = 0;
+                        }
+                    }
+                }
             }
 
             if rate > 0.0 {
@@ -1373,7 +1468,7 @@ impl MediaController {
             let jumped = g.now.active
                 && (((position_i as f64) - expected).abs() > 220.0
                     || (playing && elapsed >= 2500.0));
-            changed = prev_key != key || prev_playing != playing || new_cover_url.is_some() || jumped;
+            changed = prev_key != key || prev_playing != playing || cover_changed || jumped;
         }
 
         if let Some((t, a, alb, dur, src, sk)) = spawn_lyrics {
@@ -1713,6 +1808,7 @@ impl MediaController {
                 "source": source,
                 "rawApp": g.now.app,
                 "image_url": image_url,
+                "cover_hash": g.cover_hash,
                 "lyrics": g.plain_lyrics,
                 "timedLyrics": g.current_lyrics,
                 "instrumental": g.instrumental,
@@ -1746,5 +1842,22 @@ mod tests {
         assert_eq!(q.title, "Song Name");
         assert_eq!(q.artist, "Artist");
         assert_eq!(q.duration_sec, 215);
+    }
+
+    #[test]
+    fn thumbnail_recheck_handles_delayed_gsmtc_art_and_webp() {
+        // Immediate read on new track
+        assert!(should_recheck_thumbnail(true, false, true, 1000, 1000, 0));
+        // Debounced recheck when stale/unconfirmed cover within 8s window
+        assert!(!should_recheck_thumbnail(false, false, false, 1500, 1000, 1000));
+        assert!(should_recheck_thumbnail(false, false, false, 2000, 1000, 1000));
+        // Stops rechecking once fresh distinct cover is confirmed
+        assert!(!should_recheck_thumbnail(false, true, false, 2000, 1000, 1000));
+        // Stops after 8s window for non-empty same-album cover
+        assert!(!should_recheck_thumbnail(false, false, false, 10_000, 1000, 8000));
+        // WebP + JPEG + PNG MIME detection
+        assert_eq!(detect_image_mime(b"RIFF1234WEBP...."), "image/webp");
+        assert_eq!(detect_image_mime(&[0xFF, 0xD8, 0xFF]), "image/jpeg");
+        assert_eq!(detect_image_mime(&[0x89, 0x50, 0x4E, 0x47]), "image/png");
     }
 }

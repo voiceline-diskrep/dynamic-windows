@@ -2138,7 +2138,7 @@ function getCallCapsuleWidth() {
 // -------------------------------------------------------------
 // TwoCode Album Cover & Dominant Color Extraction
 // -------------------------------------------------------------
-const albumImage = new Image();
+let albumImage = new Image();
 albumImage.crossOrigin = 'anonymous';
 let albumImageForUrl = '';
 let albumAccentColor = '#22c55e';
@@ -2238,20 +2238,27 @@ function computeAccentColorFromPixels(d) {
 
 function updateAlbumArt(url) {
   if (!url) {
-    albumImageForUrl = '';
-    albumAccentColor = '#e4e4e7';
-    albumPalette = ['#e4e4e7', '#a1a1aa'];
+    if (albumImageForUrl !== '' || (albumImage && albumImage.src)) {
+      albumImage = new Image();
+      albumImageForUrl = '';
+      albumAccentColor = '#e4e4e7';
+      albumPalette = ['#e4e4e7', '#a1a1aa'];
+      requestFrame();
+    }
     return;
   }
   if (url === albumImageForUrl) return;
   albumImageForUrl = url;
-  albumImage.crossOrigin = 'anonymous';
-  albumImage.onload = () => {
+  const nextImg = new Image();
+  nextImg.crossOrigin = 'anonymous';
+  nextImg.onload = () => {
+    if (albumImageForUrl !== url) return;
+    albumImage = nextImg;
     try {
       const c = document.createElement('canvas');
       c.width = c.height = 16;
       const x = c.getContext('2d');
-      x.drawImage(albumImage, 0, 0, 16, 16);
+      x.drawImage(nextImg, 0, 0, 16, 16);
       const d = x.getImageData(0, 0, 16, 16).data;
       albumAccentColor = computeAccentColorFromPixels(d);
       albumPalette = computeAlbumPaletteFromPixels(d);
@@ -2261,12 +2268,14 @@ function updateAlbumArt(url) {
     }
     requestFrame();
   };
-  albumImage.onerror = () => {
+  nextImg.onerror = () => {
+    if (albumImageForUrl !== url) return;
+    albumImage = new Image();
     albumAccentColor = '#e4e4e7';
     albumPalette = ['#e4e4e7', '#a1a1aa'];
     requestFrame();
   };
-  albumImage.src = url;
+  nextImg.src = url;
 }
 
 function colorWithAlpha(c, a) {

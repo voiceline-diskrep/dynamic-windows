@@ -488,7 +488,7 @@ fn send_media_state(
         tr.and_then(|t| t.get("source")).and_then(|v| v.as_str()).unwrap_or(""),
         ms.get("progress_ms").and_then(|v| v.as_i64()).unwrap_or(0),
         ms.get("duration_ms").and_then(|v| v.as_i64()).unwrap_or(0),
-        tr.and_then(|t| t.get("image_url")).and_then(|v| v.as_str()).map(|s| s.len()).unwrap_or(0),
+        tr.and_then(|t| t.get("cover_hash")).and_then(|v| v.as_u64()).unwrap_or(0),
         tr.and_then(|t| t.get("lyrics")).and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
         tr.and_then(|t| t.get("timedLyrics")).and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
     );
